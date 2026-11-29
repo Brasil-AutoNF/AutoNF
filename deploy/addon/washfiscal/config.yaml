@@ -1,0 +1,12 @@
+name: WashFiscal
+version: "1.0.0"
+slug: washfiscal
+description: NFS-e emission daemon, client invoice portal and tunnels
+arch:
+  - amd64
+  - aarch64
+startup: services
+boot: auto
+init: true
+map:
+  - share:rw

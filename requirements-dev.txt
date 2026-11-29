@@ -1,0 +1,21 @@
+# Dev-machine tooling. NEVER installed on the box or in a tenant container —
+# neither Dockerfile reads this file, and §8.7's dependency-light rule is about
+# what the daemon ships with, not what the laptop uses to check it.
+#
+#   .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+
+# The suite. Pinned exactly for the same reason as requirements.txt: a pytest
+# major that changes collection or fixture behaviour changes what "684 passed"
+# means, and that sentence is the deploy gate.
+pytest==9.1.1
+
+# Reads the SEFIN Anexo I spreadsheet (the DPS leiaute and the 428 rejection
+# codes) in tests/ and when checking our pinned enums against the official one.
+openpyxl==3.1.5
+
+# Dependency audit — `scripts/audit-deps.py`, wired into make-addon-bundle.sh.
+# Deliberately NOT pinned, unlike everything above: it cannot affect what
+# produção runs, and the newer release is always the one that resolves and
+# reports better. Do not "fix" this to == for consistency; the asymmetry is
+# the point.
+pip-audit>=2.10

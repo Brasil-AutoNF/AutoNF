@@ -1,0 +1,34 @@
+# Packaging for AutoNF only (its spec, §3: "the pinned washfiscal").
+#
+# AutoNF depends on this package; it never forks it. The wheel built from here
+# is vendored into AutoNF by exact file hash, so the code that declares tax on a
+# franchisee's PC is byte-for-byte a commit of this repository.
+#
+# Nothing on the box or the VPS reads this file. Both images copy the source
+# tree and install requirements.txt, exactly as before (CONTRACT §7, §8.7).
+#
+# The dependencies are read FROM requirements.txt rather than restated here:
+# two lists of pins drift, and then the wheel installs a different cryptography
+# from the one the suite ran against (§8.7's own incident).
+
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "washfiscal"
+description = "Automated NFS-e issuance for laundromat sales (SEFIN Nacional)"
+requires-python = ">=3.13"
+dynamic = ["version", "dependencies"]
+
+[tool.setuptools.dynamic]
+version = { attr = "washfiscal.__version__" }
+dependencies = { file = ["requirements.txt"] }
+
+[tool.setuptools.packages.find]
+include = ["washfiscal*"]
+
+[tool.setuptools.package-data]
+# The portal's logo and font and the DANFSe's NFS-e logo are served from the
+# package directory; a wheel without them renders pages with holes.
+"*" = ["*.png", "*.svg", "*.webp", "*.woff2", "sora-OFL.txt"]

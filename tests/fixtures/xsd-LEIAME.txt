@@ -1,0 +1,11 @@
+Official NFS-e Nacional XSDs, unmodified (DPS_VERSION 1.01).
+
+xsd-20260209/  the layout produção accepts until the NT 009 switch
+               (same files as NotaNaMao reference/xsd/Schemas/1.01)
+xsd-nt009/     produção restrita package of 20/10/2026
+               (esquemas_prod_restrita_20261020.zip, NT SE/CGNFS-e 009 v1.01)
+
+The official patterns are written `^...$`. In XSD regex those are literal
+characters, not anchors (patterns are implicitly anchored); SEFIN's validator
+reads them as anchors. tests/conftest.py strips them into a temp copy so
+libxml2 reads them the same way. Do not edit these files.

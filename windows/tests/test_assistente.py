@@ -1,0 +1,250 @@
+"""The wizard (spec §5): what it writes, and above all what it refuses to."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from autonf import assistente, cnpj as cnpj_mod, instalacao, locais
+
+from .conftest import CNPJ, CHAVE, MUNICIPIO, FakeERP, FakeSefin, Roteiro, nota_xml, pfx
+
+SENHA = "uma-senha-bem-longa"
+
+
+def empresa(**muda):
+    base = dict(cnpj=CNPJ, razao_social="LAVANDERIA TESTE LTDA",
+                nome_fantasia="Lava Teste", uf="ES", municipio="Vitória",
+                cod_municipio=MUNICIPIO, simples=True,
+                endereco="Rua A, 1, Centro, CEP 29700-000", fonte="teste")
+    base.update(muda)
+    return cnpj_mod.Empresa(**base)
+
+
+def respostas(*, chave=CHAVE, aliquota=None, loja=1, filial=False,
+              termo=True, confirma=True, extra_serie=()):
+    return [
+        "export-pw",                  # senha do certificado
+        True,                         # os dados são da empresa
+        chave,                        # chave de acesso
+        None, None, None, None,       # quatro campos fiscais: aceita a nota
+        None, None,                   # as duas descrições: aceita o padrão
+        aliquota,                     # alíquota
+        0,                            # ERP: VendPago
+        "usuario-vp", "senha-vp",     # login VendPago
+        loja,                         # qual loja
+        filial,                       # outra filial do mesmo CNPJ?
+        *extra_serie,
+        None, None, None, None, None,  # portal: aceita as propostas
+        termo,                        # aceita o termo
+        None,                         # usuário: admin
+        SENHA, SENHA,
+        False,                        # autenticador agora? não
+        confirma,                     # instalar?
+    ]
+
+
+@pytest.fixture
+def arquivo_pfx(tmp_path):
+    p = tmp_path / "a1.pfx"
+    p.write_bytes(pfx())
+    return p
+
+
+def montar(roteiro, *, emp=None, sefin=None, unidades=None, vendas=2,
+           instalar=None):
+    erps = []
+
+    def cliente(cfg):
+        e = FakeERP(cfg, unidades=unidades, vendas_por_dia=vendas)
+        erps.append(e)
+        return e
+    a = assistente.Assistente(
+        roteiro, consultar_cnpj=lambda c: emp or empresa(),
+        sefin=sefin or FakeSefin(), cliente_erp=cliente,
+        hoje=date(2026, 11, 29), instalar_servico=instalar)
+    return a, erps
+
+
+def arquivos(raiz: Path) -> list[str]:
+    if not raiz.exists():
+        return []
+    return sorted(str(p.relative_to(raiz)) for p in raiz.rglob("*") if p.is_file())
+
+
+def test_a_full_run_installs_homologacao(raiz, arquivo_pfx):
+    chamadas = []
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, erps = montar(r, instalar=lambda: chamadas.append(1))
+    assert a.rodar() == 0, r.texto
+    assert chamadas == [1]
+
+    env = instalacao.ler_env()
+    assert env["WASHFISCAL_AMBIENTE"] == "homologacao"
+    assert "WASHFISCAL_EMIT_SINCE" not in env      # produção is Phase 2
+    assert env["WASHFISCAL_CNPJ"] == CNPJ
+    assert env["WASHFISCAL_COD_MUNICIPIO"] == MUNICIPIO
+    assert env["WASHFISCAL_SERIE_DPS"] == "1"
+    assert env["WASHFISCAL_POLICY"] == "per_transaction"
+
+    # The A1 is re-encrypted under a password of our own, never his.
+    from washfiscal.fiscal.certificate import expira_no_arquivo
+    senha = instalacao.ler_segredos()["pfx_password"]
+    assert senha and senha != "export-pw"
+    assert expira_no_arquivo(locais.caminho_pfx(), senha) is not None
+
+    from washfiscal import segredo
+    dados = locais.pasta_dados()
+    # Sealed with DPAPI on Windows, so read the way washfiscal reads it.
+    cred = json.loads(segredo.ler_texto(dados / "config-credenciais.json"))["campos"]
+    assert (cred["banco"], cred["oid"]) == ("op_teste__praia", "12")
+    fiscal = json.loads((dados / "config-fiscal.json").read_text(
+        encoding="utf-8"))["campos"]
+    assert fiscal["cod_trib_nacional"] == "141001"
+    assert set(fiscal) == {"cod_trib_nacional", "cod_nbs",
+                           "cod_municipio_prestacao", "reg_ap_trib_sn",
+                           "descricao_servico", "descricao_recarga"}
+    assert (dados / "config-admin.json").exists()
+    assert (dados / "termo-aceito.json").exists()
+    # The alíquota is never confirmed by the wizard (CONTRACT §4.4d).
+    assert not (dados / "ALIQUOTA_SN").exists()
+    assert env["WASHFISCAL_ALIQUOTA_SN"] == "6.00"
+    # It read sales from the chosen shop, three days, after choosing it.
+    assert erps[-1].cfg.banco == "op_teste__praia"
+    assert "li 6 vendas, R$ 107,40" in r.texto
+
+
+def test_saying_no_at_the_end_writes_nothing(raiz, arquivo_pfx):
+    r = Roteiro(respostas(confirma=False), arquivo=arquivo_pfx)
+    a, _ = montar(r, instalar=lambda: pytest.fail("instalou"))
+    assert a.rodar() == 1
+    assert arquivos(raiz) == []
+    assert "Nada foi gravado" in r.texto
+
+
+def test_the_staging_folder_does_not_outlive_the_wizard(raiz, arquivo_pfx):
+    r = Roteiro(respostas(confirma=False), arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    a.rodar()
+    assert a._tmp is None
+
+
+def test_another_companys_nota_stops_everything(raiz, arquivo_pfx):
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r, sefin=FakeSefin(nota_xml(cnpj="45333147000131")))
+    assert a.rodar() == 1
+    assert "outro CNPJ" in r.texto
+    assert arquivos(raiz) == []
+
+
+def test_a_zero_aliquota_is_red_and_never_offered_as_the_answer(raiz, arquivo_pfx):
+    r = Roteiro(respostas(aliquota="5,5"), arquivo=arquivo_pfx)
+    a, _ = montar(r, sefin=FakeSefin(nota_xml(aliquota="0.00")))
+    assert a.rodar() == 0, r.texto
+    assert "0,00%" in r.texto and assistente.VERMELHO in r.texto
+    assert instalacao.ler_env()["WASHFISCAL_ALIQUOTA_SN"] == "5.50"
+
+
+def test_the_shop_is_always_chosen_never_defaulted(raiz, arquivo_pfx):
+    r = Roteiro(respostas(loja=0), arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0
+    assert "Loja Centro | Loja Praia" in r.texto
+    assert "Loja" in r.perguntas
+
+
+def test_a_hand_nota_on_the_same_series_forces_another(raiz, arquivo_pfx):
+    r = Roteiro(respostas(extra_serie=("1", "2")), arquivo=arquivo_pfx)
+    a, _ = montar(r, sefin=FakeSefin(nota_xml(serie="1")))
+    assert a.rodar() == 0, r.texto
+    assert instalacao.ler_env()["WASHFISCAL_SERIE_DPS"] == "2"
+
+
+@pytest.mark.parametrize("uf", sorted(cnpj_mod.FUSO_DIFERENTE))
+def test_a_state_outside_brasilia_time_stops(raiz, arquivo_pfx, uf):
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r, emp=empresa(uf=uf))
+    assert a.rodar() == 1
+    assert "fuso" in r.texto
+    assert arquivos(raiz) == []
+
+
+def test_a_company_outside_the_simples_stops(raiz, arquivo_pfx):
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r, emp=empresa(simples=False))
+    assert a.rodar() == 1
+    assert "Simples" in r.texto
+
+
+def test_an_existing_installation_is_never_overwritten(raiz, arquivo_pfx):
+    locais.pasta_dados().mkdir(parents=True)
+    (locais.pasta_dados() / "washfiscal.db").write_bytes(b"nao mexa")
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r, instalar=lambda: pytest.fail("instalou"))
+    assert a.rodar() == 1
+    assert "Já existe uma instalação" in r.texto
+    assert (locais.pasta_dados() / "washfiscal.db").read_bytes() == b"nao mexa"
+    assert not locais.arquivo_env().exists()
+
+
+def test_a_failure_while_installing_leaves_no_half_tenant(raiz, arquivo_pfx):
+    def falha():
+        raise RuntimeError("sc.exe recusou")
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r, instalar=falha)
+    with pytest.raises(RuntimeError):
+        a.rodar()
+    sobrou = [f for f in arquivos(raiz) if "logs" not in f]
+    assert sobrou == []
+
+
+def test_zero_sales_read_is_said_and_not_taken_for_success(raiz, arquivo_pfx):
+    resp = respostas()
+    # Right after choosing the shop (index 13): "Continuar mesmo assim?" -> no.
+    # Not resp.index(False): the ERP choice is the integer 0, and 0 == False.
+    assert resp[13] == 1
+    resp.insert(14, False)
+    r = Roteiro(resp, arquivo=arquivo_pfx)
+    a, _ = montar(r, vendas=0)
+    assert a.rodar() == 1
+    assert "Não li nenhuma venda" in r.texto
+    assert arquivos(raiz) == []
+
+
+def test_secrets_are_dropped_from_memory_after_installing(raiz, arquivo_pfx):
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0
+    assert a.p.pfx_senha == "" and a.p.erp_senha == ""
+
+
+def test_washfiscal_reads_the_installation_as_the_panel_would(raiz, arquivo_pfx,
+                                                              monkeypatch):
+    """The judge is washfiscal's own readiness checklist (`pronto`), the page
+    the tenant opens first: every item the wizard is responsible for must be
+    green, read back through washfiscal's own loaders."""
+    from washfiscal.admin import auth, pronto
+    fixo = auth.new_totp_secret()
+    monkeypatch.setattr(auth, "new_totp_secret", lambda: fixo)
+    resp = respostas()
+    i = resp.index(SENHA) + 2          # "Configurar o autenticador agora?"
+    resp[i:i + 1] = [True, auth.totp_now(fixo)]
+    r = Roteiro(resp, arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    cfg = instalacao.config_washfiscal()
+    assert cfg.ambiente == "homologacao"
+    assert (cfg.banco, cfg.oid) == ("op_teste__praia", "12")
+    assert cfg.vendpago_username == "usuario-vp"
+    assert cfg.serie_dps == "1"
+    assert cfg.data_dir == locais.pasta_dados()
+    itens = pronto.checklist(cfg, None)["itens"]
+    for item in ("certificado", "login", "termo", "feed", "fiscal", "portal"):
+        assert itens[item]["ok"], (item, itens[item])
+    # Not the wizard's to make green: the alíquota is confirmed on its page,
+    # and the cutover is Phase 2.
+    assert not itens["aliquota"]["ok"]
+    assert not itens["cutover"]["ok"]

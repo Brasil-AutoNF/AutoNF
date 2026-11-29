@@ -1,0 +1,47 @@
+# AutoNF - instalacao em um comando (spec, secao 4).
+#
+#     irm __URL_SCRIPT__ | iex
+#
+# Baixa o instalador, confere o SHA-256 gravado aqui embaixo e so entao o
+# executa (pedindo permissao de administrador uma vez, porque ele instala um
+# servico do Windows). Este script nao envia nada a ninguem.
+#
+# ASCII only on purpose: Windows PowerShell 5.1 can mis-decode a UTF-8 script
+# fetched with irm when the server names no charset.
+
+$ErrorActionPreference = 'Stop'
+$Versao = '__VERSAO__'
+$Url = '__URL__'
+$Sha256 = '__SHA256__'
+# Empty while the installer is unsigned (Phase 1). Once signed, the publisher
+# name goes here and a missing or different signature stops the install.
+$Assinante = '__ASSINANTE__'
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$destino = Join-Path $env:TEMP "AutoNF-$Versao-instalador.exe"
+
+Write-Host "Baixando o AutoNF $Versao..."
+Invoke-WebRequest -Uri $Url -OutFile $destino -UseBasicParsing
+
+$real = (Get-FileHash -Algorithm SHA256 -Path $destino).Hash.ToLower()
+if ($real -ne $Sha256.ToLower()) {
+    Remove-Item -Force $destino
+    throw "O arquivo baixado nao confere com o esperado (SHA-256). Nada foi instalado."
+}
+
+$assinatura = Get-AuthenticodeSignature -FilePath $destino
+if ($Assinante) {
+    if ($assinatura.Status -ne 'Valid' -or
+        $assinatura.SignerCertificate.Subject -notlike "*$Assinante*") {
+        Remove-Item -Force $destino
+        throw "A assinatura digital do instalador nao e a esperada. Nada foi instalado."
+    }
+} else {
+    Write-Warning ("Este instalador de TESTE nao tem assinatura digital. " +
+        "O Windows pode mostrar 'editor desconhecido'. A integridade do " +
+        "arquivo foi conferida pelo SHA-256 acima.")
+}
+
+Write-Host "Abrindo o instalador (o Windows vai pedir permissao de administrador)..."
+Start-Process -FilePath $destino -Verb RunAs -Wait
+Remove-Item -Force $destino -ErrorAction SilentlyContinue

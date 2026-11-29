@@ -1,0 +1,103 @@
+# One laundromat. Run this file once per tenant, with TENANT set:
+#
+#   cd deploy/vps/tenant
+#   TENANT=piloto docker compose -p washfiscal-piloto up -d --build
+#
+# The project name (-p) is what keeps two tenants' volumes and containers
+# apart, so it must carry the tenant name too. Onboarding a laundromat is this
+# command plus a directory under tenants/ — it never edits the ingress compose
+# (docs/vps-traefik.md §6).
+#
+# Nothing here is per-laundromat except the substitutions: the fiscal
+# differences (CNPJ, alíquota, EMIT_SINCE, ambiente, portal URL) all live in
+# that tenant's own .env, which this file mounts read-only and never writes.
+
+services:
+  washfiscal:
+    build:
+      # The repo root, four levels up — the Dockerfile COPYs washfiscal/ and
+      # requirements.txt straight out of the working tree.
+      context: ../../..
+      dockerfile: deploy/vps/tenant/Dockerfile
+    image: washfiscal-tenant:latest
+    container_name: washfiscal-${TENANT:?set TENANT, e.g. TENANT=piloto}
+    restart: unless-stopped
+    # NOTE the absence of `ports:`, for the same reason the ingress has none: a
+    # published port is DNATed straight past the host's nftables input chain
+    # (measured, §5.2). Traefik reaches this container over the shared network.
+    volumes:
+      # Read-only on purpose. This tenant's .env holds EMIT_SINCE and AMBIENTE
+      # (CONTRACT §4.9); the container must be able to read them and must never
+      # be able to rewrite them. The certificate lives in /data instead, which
+      # is what lets the /certificado page install a renewal without this mount
+      # ever becoming writable.
+      - ./tenants/${TENANT}/.env:/config/.env:ro
+      - data:/data
+    # RAM, not the container's writable layer. `requests` only accepts file
+    # paths for mTLS, so certificate.py:_write_secure_temp writes the A1's
+    # DECRYPTED private key here — NoEncryption() — every time the daemon or
+    # the audit view loads the .pfx. On the overlay layer that is a cleartext
+    # key sitting in a real directory on the host disk, and cleanup is
+    # `atexit`, which does not run on SIGKILL: they accumulate. On a tmpfs the
+    # key never touches the disk, never lands in a volume or host snapshot,
+    # and is gone on stop however the process died.
+    #
+    # This does NOT hide the key from anything running: same namespace, same
+    # uid 10001, and host root can still read it. It removes persistence
+    # only — which is the whole of what an at-rest measure can buy while the
+    # daemon signs unattended (§4.9).
+    #
+    #   mode=1777  Docker's own default, pinned because it is load-bearing:
+    #              the container runs as uid 10001, and a root-owned 0755 /tmp
+    #              would fail mkstemp inside load_pfx, which run.sh's
+    #              cert_ready reads as "no usable certificate" — emission
+    #              stops, quietly, and the page still shows an installed A1.
+    #   size=64m   tmpfs pages are charged to this container's memory cgroup,
+    #              and the fleet has no swap (~107 MiB anon per tenant,
+    #              ceiling ~40). Bounded so one container cannot eat the host.
+    #              The only sizeable user is `dr-rebuild`'s rehearsal snapshot
+    #              of the database (dr.py:640); the box's is 4 MB after a
+    #              month, the PEMs are ~4 KB.
+    tmpfs:
+      - /tmp:mode=1777,size=64m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - ingress
+    labels:
+      - traefik.enable=true
+      # Client portal — public, LGPD-facing, cookie-free (§4.7).
+      - traefik.http.routers.${TENANT}.rule=Host(`${TENANT}.${FLEET_DOMAIN:-notanamao.com.br}`)
+      - traefik.http.routers.${TENANT}.service=${TENANT}
+      - traefik.http.services.${TENANT}.loadbalancer.server.port=8392
+      # NO -api router: the Stone Pix webhook it fronted was removed on
+      # 2026-08-14 with the rest of the Pix half (§4.6). Port 8391 serves
+      # nothing now, so publishing the hostname would expose a dead route.
+      #
+      # NO admin router here, deliberately (§7), though the reason changed on
+      # 2026-08-18. It used to be that run.sh declined to serve the audit view
+      # without both credential lines, so publishing the hostname early meant a
+      # 502 that read as a broken deploy. First-run enrolment inverted that:
+      # the panel now always starts, serves /inscrever and nothing else, and a
+      # self-enrolling tenant NEEDS the hostname before the login exists
+      # (CONTRACT §4.9). What keeps the router out of this shared file now is
+      # narrower and still real: whether a tenant's admin surface is published
+      # at all is a per-tenant decision, and a label here would make it for
+      # every tenant at once, including any that must stay tailnet-only.
+      #
+      # It is enabled per tenant, as a second step, by an override file:
+      # tenants/<name>/admin.yml — see the instructions in it.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  data:
+    name: washfiscal-${TENANT}-data
+
+networks:
+  ingress:
+    external: true
+    name: washfiscal-ingress

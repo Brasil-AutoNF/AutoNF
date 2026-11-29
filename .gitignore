@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+*.egg-info/
+windows/build/
+windows/dist/
+windows/packaging/autonf.ico
+windows/packaging/versao.txt
+
+# Never commit a deployment's own files.
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+data/
+*.db
+*.db-*

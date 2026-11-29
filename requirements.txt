@@ -1,0 +1,49 @@
+# Pinned exactly, including transitive dependencies. The add-on image is built
+# on the box (§8.7), so `>=` floors meant each rebuild installed whatever PyPI
+# served that day: the box was signing with cryptography 50.0.0 while the test
+# suite ran against 49.0.0 on the dev machine. For a program that signs fiscal
+# documents that is two problems — the tests are evidence about a different
+# library than the one in produção, and an image cannot be rebuilt to what it
+# was. Pinning costs a deliberate bump; it buys a build that is the same
+# artefact tomorrow.
+#
+# These versions are what the box ran on 2026-08-10 (`pip freeze` inside
+# app_local_washfiscal, Python 3.13.14), i.e. the set that has been emitting
+# real notas. To update: bump here, `pip install -r requirements.txt` on dev,
+# run the suite, deploy. Never bump on the box.
+
+# --- Fiscal emission (ported from GovAPI) ---
+lxml==6.1.1
+signxml==5.1.0
+requests==2.34.2
+cryptography==50.0.0
+
+# QR codes for the client-facing poster (admin/cartaz.py). Pure Python, BSD,
+# 76 kB, and — on the 3.13 image — no dependencies of its own, so it adds no
+# build toolchain and behaves identically on amd64 and aarch64. It is the only
+# way to satisfy §4.7 at the same time: the alternatives are an external QR
+# service (leaks visitor IPs), client-side JS (the portal's CSP forbids
+# scripts) or a bitmap baked in at build time (the hostname is per-tenant
+# runtime config). §8.7 asks for a strong reason; this is it.
+segno==1.6.6
+
+# Windows only (AutoNF). `zoneinfo` reads the OS time-zone database,
+# and Windows has none: `fiscal/dps.py` builds ZoneInfo("America/Sao_Paulo")
+# at import, so without this the program cannot start there at all. It is the
+# official PEP 615 data package — pure data, no code paths of its own — and the
+# marker keeps it out of the box and VPS images entirely (pip skips it on Linux,
+# and the bundle's venv check only compares unmarked lines).
+tzdata==2026.6; sys_platform == "win32"
+
+# --- Transitive, pinned for reproducibility, not chosen directly ---
+# requests -> certifi, charset-normalizer, idna, urllib3
+certifi==2026.10.19
+charset-normalizer==3.4.9
+idna==3.18
+urllib3==2.8.0
+# cryptography -> cffi -> pycparser
+cffi==2.1.1
+pycparser==3.0
+
+# Ingestion and core are stdlib-only. Test-only packages (pytest, openpyxl for
+# reading Anexo I) are deliberately absent: they are never installed on the box.

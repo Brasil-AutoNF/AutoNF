@@ -1,0 +1,24 @@
+# AutoNF's own dependencies, pinned exactly (WashFiscal CONTRACT §8.7 applies
+# here too: tests are evidence only about the exact libraries that ship).
+#
+# `washfiscal` is NOT listed: it is installed from the vendored wheel
+# (vendor/), checked against vendor/washfiscal.sha256, and brings its own exact
+# pins from its requirements.txt. Restating them here would be a second list
+# to drift (docs/spec.md §3).
+
+# Drawing the tray icon. Also imported by the tests on Linux.
+pillow==13.0.0
+
+# --- Windows only -------------------------------------------------------------
+# The Windows service host (spec §6.1).
+pywin32==312; sys_platform == "win32"
+# The tray icon (spec §6.2).
+pystray==0.19.5; sys_platform == "win32"
+six==1.17.0; sys_platform == "win32"
+# The panel window over WebView2 (spec §6.3). Falls back to the browser.
+pywebview==6.2.1; sys_platform == "win32"
+pythonnet==3.2.1; sys_platform == "win32"
+clr_loader==0.3.1; sys_platform == "win32"
+proxy_tools==0.1.0; sys_platform == "win32"
+bottle==0.13.5; sys_platform == "win32"
+typing_extensions==4.16.0; sys_platform == "win32"

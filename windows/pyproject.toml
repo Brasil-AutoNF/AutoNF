@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autonf"
+description = "AutoNF: the self-installed Windows edition of WashFiscal"
+requires-python = ">=3.13"
+dynamic = ["version"]
+# Dependencies are installed from requirements.txt and the vendored wheel
+# (see vendor/LEIAME.md), never resolved from here.
+dependencies = []
+
+[tool.setuptools.dynamic]
+version = { attr = "autonf.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["autonf*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

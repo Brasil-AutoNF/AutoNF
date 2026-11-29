@@ -1,0 +1,210 @@
+"""The service's work: keep `washfiscal` running, and say how it is (spec §6.1).
+
+It replaces `run.sh`, process for process: `daemon`, `portal-serve` and
+`audit-serve`, each restarted when it exits, and the daemon held back until a
+usable A1 is on disk (an unusable one is a fast crash loop otherwise, since
+`Runner` loads the `.pfx` in `__init__`, CONTRACT §7). Differences from
+`run.sh`, all deliberate:
+
+- **Backoff grows** (15 s doubling to 5 min) and resets after 10 minutes up.
+  `run.sh` sleeps a flat 15 s, which on a laptop that lost its network spends
+  the battery restarting a process that cannot do anything.
+- **Everything binds 127.0.0.1.** Nothing on this PC listens to the network;
+  a customer-facing portal is published only through a tunnel he sets up
+  himself (spec §7, Phase 2).
+- **No cloudflared.** Phase 2.
+
+Emission does not depend on anyone being logged in: this runs as a Windows
+service, and the tray and the window are only views of it.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+from . import estado as estado_mod
+from . import instalacao, locais
+
+log = logging.getLogger("autonf.servico")
+
+BACKOFF_INICIAL = 15.0
+BACKOFF_MAXIMO = 300.0
+ESTAVEL_APOS = 600.0
+ESPERA_CERTIFICADO = 30.0
+INTERVALO_ESTADO = 60.0
+GRACA_PARADA = 20.0
+
+
+def comando_autonf() -> list[str]:
+    """How to run `autonf` again: the frozen exe, or this interpreter."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, "-m", "autonf"]
+
+
+@dataclass
+class Filho:
+    nome: str                       # the name `vigia` counts it under
+    argv: list[str]
+    precisa_certificado: bool = False
+    proc: subprocess.Popen | None = None
+    iniciado_em: float = 0.0
+    proximo_inicio: float = 0.0
+    espera: float = BACKOFF_INICIAL
+    avisado_sem_certificado: bool = False
+
+
+def filhos_padrao() -> list[Filho]:
+    base = comando_autonf() + ["wf"]
+    return [
+        Filho("daemon", base + ["daemon"], precisa_certificado=True),
+        Filho("portal-serve", base + ["portal-serve", "--host", "127.0.0.1",
+                                     "--port", str(locais.PORTA_PORTAL)]),
+        Filho("audit-serve", base + ["audit-serve", "--host", "127.0.0.1",
+                                    "--port", str(locais.PORTA_PAINEL)]),
+    ]
+
+
+def certificado_utilizavel(env: dict[str, str]) -> bool:
+    """Can the A1 be opened with the stored password? Asked without
+    `load_pfx`, which writes the decrypted key to a temporary file every call."""
+    from washfiscal.fiscal.certificate import expira_no_arquivo
+    try:
+        return expira_no_arquivo(Path(env["WASHFISCAL_PFX_PATH"]),
+                                 env["WASHFISCAL_PFX_PASSWORD"]) is not None
+    except Exception:
+        return False
+
+
+@dataclass
+class Supervisor:
+    filhos: list[Filho] = field(default_factory=filhos_padrao)
+    ambiente: callable = instalacao.ambiente_processo
+    popen: callable = subprocess.Popen
+    relogio: callable = time.monotonic
+    cert_ok: callable = certificado_utilizavel
+    _estado_vigia: dict | None = None
+    _proximo_estado: float = 0.0
+
+    def passo(self) -> None:
+        """One pass: (re)start whatever is down and due."""
+        agora = self.relogio()
+        env = None
+        for f in self.filhos:
+            if f.proc is not None:
+                codigo = f.proc.poll()
+                if codigo is None:
+                    if agora - f.iniciado_em >= ESTAVEL_APOS:
+                        f.espera = BACKOFF_INICIAL
+                    continue
+                log.warning("[%s] saiu (código %s); reinicia em %.0f s",
+                            f.nome, codigo, f.espera)
+                f.proc = None
+                f.proximo_inicio = agora + f.espera
+                f.espera = min(f.espera * 2, BACKOFF_MAXIMO)
+                continue
+            if agora < f.proximo_inicio:
+                continue
+            # The mark is what lets `autonf wf daemon` run at all (__main__):
+            # by hand, a second daemon is a second writer (CONTRACT §4.1).
+            env = env or {**self.ambiente(), "AUTONF_FILHO": "1"}
+            if f.precisa_certificado and not self.cert_ok(env):
+                if not f.avisado_sem_certificado:
+                    log.error("[%s] sem certificado A1 utilizável; nenhuma nota "
+                              "é lida nem emitida até ele existir", f.nome)
+                    f.avisado_sem_certificado = True
+                f.proximo_inicio = agora + ESPERA_CERTIFICADO
+                continue
+            f.avisado_sem_certificado = False
+            f.proc = self.popen(f.argv, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                **_sem_janela())
+            f.iniciado_em = agora
+            log.info("[%s] iniciado (pid %s)", f.nome, f.proc.pid)
+
+    def vivos(self) -> dict[str, int]:
+        """The process counts `vigia` would read off /proc on the box."""
+        contagem = {"daemon": 0, "portal-serve": 0, "audit-serve": 0,
+                    "cloudflared": 0}
+        for f in self.filhos:
+            if f.proc is not None and f.proc.poll() is None:
+                contagem[f.nome] = contagem.get(f.nome, 0) + 1
+        return contagem
+
+    def atualizar_estado(self, cfg_fn=instalacao.config_washfiscal) -> dict:
+        """Probe, judge with the monitor's own rules, write the tray file."""
+        from washfiscal.vigia import avaliar, sonda
+        agora = datetime.now().astimezone()
+        estado = self._estado_vigia or avaliar.estado_inicial()
+        try:
+            cfg = cfg_fn()
+            desde = sonda.desde_do_argumento(estado.get("cursor"))
+            doc = sonda.coletar(cfg, desde, proc=Path("/sem-proc"))
+            doc["processos"] = self.vivos()
+            leitura = {"ok": True, "host": {"estado": "running"}, "sonda": doc}
+            estado, _ = avaliar.avaliar(estado, leitura, agora)
+            self._estado_vigia = estado
+            resumo = estado_mod.resumir(estado, doc, agora=agora)
+        except Exception as exc:
+            log.warning("estado: %s", exc)
+            resumo = estado_mod.resumir(
+                estado, None, erro="Iniciando: o banco de dados ainda não existe"
+                if "unable to open" in str(exc) or "no such" in str(exc)
+                else "Não consegui ler o estado do sistema; veja o log do "
+                     "serviço", agora=agora)
+        estado_mod.gravar(resumo)
+        return resumo
+
+    def rodar(self, parar_quando: callable, intervalo: float = 5.0) -> None:
+        while not parar_quando(intervalo):
+            try:
+                self.passo()
+                if self.relogio() >= self._proximo_estado:
+                    self._proximo_estado = self.relogio() + INTERVALO_ESTADO
+                    self.atualizar_estado()
+            except Exception:
+                log.exception("passo do supervisor falhou; seguindo")
+        self.parar()
+
+    def parar(self) -> None:
+        """Ask, then insist. A daemon killed mid-transmission leaves its nota
+        `pending`/`unknown`, which `resolve_pending` settles on the next start
+        (CONTRACT §4.2: phase 1 is committed before any network call)."""
+        for f in self.filhos:
+            if f.proc is not None and f.proc.poll() is None:
+                f.proc.terminate()
+        limite = time.monotonic() + GRACA_PARADA
+        for f in self.filhos:
+            if f.proc is None:
+                continue
+            try:
+                f.proc.wait(timeout=max(0.0, limite - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                f.proc.kill()
+            f.proc = None
+
+
+def _sem_janela() -> dict:
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
+def configurar_log() -> None:
+    pasta = locais.pasta_dados() / "logs"
+    pasta.mkdir(parents=True, exist_ok=True)
+    h = RotatingFileHandler(pasta / "servico.log", maxBytes=1_000_000,
+                            backupCount=3, encoding="utf-8")
+    h.setFormatter(logging.Formatter(
+        "%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    raiz = logging.getLogger()
+    raiz.addHandler(h)
+    raiz.setLevel(logging.INFO)

@@ -1,0 +1,706 @@
+"""The setup wizard (spec §5): console, Portuguese, one question at a time.
+
+**Nothing is written to the installation until the confirmation** (§5.5).
+Every step before it only *reads*: the A1 is opened in memory, the Receita's
+public base and SEFIN are consulted, VendPago is logged into. The few things
+those reads need on disk (the A1 for SEFIN's mTLS, `washfiscal`'s Config)
+live in a private temporary folder that is deleted on the way out, whether the
+wizard finished or was abandoned. Abandoning it leaves no half-installed
+tenant.
+
+Every fiscal value is a **proposal he confirms**, never a fact we assert
+(onboarding §5.3): what the Receita says, what his own nota says. The
+alíquota is never confirmed here (CONTRACT §4.4d, importar rule 5): the
+panel's alíquota page does that, and starts the 90-day clock.
+
+The steps are methods on `Assistente`, with the console behind `Console`, so
+each can be tested with scripted answers and fake ERP/SEFIN clients.
+"""
+
+from __future__ import annotations
+
+import getpass
+import html
+import os
+import re
+import secrets
+import shutil
+import tempfile
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+
+from . import acl, cnpj as cnpj_mod, instalacao, locais
+
+VERMELHO = "\033[31m"
+NEGRITO = "\033[1m"
+NORMAL = "\033[0m"
+
+
+class Abortar(Exception):
+    """Stop the wizard. The message is for him, in his words."""
+
+
+# --- the console ------------------------------------------------------------
+
+class Console:
+    """Real terminal. Tests replace it with `Roteiro`."""
+
+    def mostrar(self, texto: str = "") -> None:
+        print(texto)
+
+    def perguntar(self, rotulo: str, padrao: str = "") -> str:
+        sufixo = f" [{padrao}]" if padrao else ""
+        resposta = input(f"{rotulo}{sufixo}: ").strip()
+        return resposta or padrao
+
+    def senha(self, rotulo: str) -> str:
+        return getpass.getpass(f"{rotulo}: ")
+
+    def confirmar(self, pergunta: str, padrao: bool = False) -> bool:
+        opcoes = "S/n" if padrao else "s/N"
+        while True:
+            r = input(f"{pergunta} [{opcoes}]: ").strip().casefold()
+            if not r:
+                return padrao
+            if r in ("s", "sim"):
+                return True
+            if r in ("n", "nao", "não"):
+                return False
+
+    def escolher(self, rotulo: str, opcoes: list[str]) -> int:
+        for i, o in enumerate(opcoes, 1):
+            print(f"  {i}. {o}")
+        while True:
+            r = input(f"{rotulo} (1-{len(opcoes)}): ").strip()
+            if r.isdigit() and 1 <= int(r) <= len(opcoes):
+                return int(r) - 1
+
+    def arquivo(self, rotulo: str) -> Path:
+        """A file picker when there is a desktop, a typed path otherwise."""
+        try:
+            import tkinter
+            from tkinter import filedialog
+            raiz = tkinter.Tk()
+            raiz.withdraw()
+            raiz.attributes("-topmost", True)
+            escolhido = filedialog.askopenfilename(
+                title=rotulo,
+                filetypes=[("Certificado A1", "*.pfx *.p12"), ("Todos", "*.*")])
+            raiz.destroy()
+            if escolhido:
+                return Path(escolhido)
+        except Exception:
+            pass
+        return Path(self.perguntar(rotulo).strip('"'))
+
+
+# --- what the wizard collects -------------------------------------------------
+
+@dataclass
+class Plano:
+    pfx: bytes = b""
+    pfx_senha: str = ""
+    titular: str = ""
+    cnpj: str = ""
+    validade: str = ""
+    empresa: cnpj_mod.Empresa | None = None
+    timezone: str = "America/Sao_Paulo"
+    chave: str = ""
+    nota_resumo: str = ""
+    nota_serie: str = ""
+    fiscal: dict[str, str] = field(default_factory=dict)
+    aliquota: str = ""
+    erp: str = "vendpago"
+    erp_usuario: str = ""
+    erp_senha: str = ""
+    banco: str = ""
+    oid: str = ""
+    unidade_nome: str = ""
+    leitura: str = ""
+    serie: str = "1"
+    portal: dict[str, str] = field(default_factory=dict)
+    termo_aceito: bool = False
+    usuario: str = ""
+    senha_hash: str = ""
+    totp: str = ""
+
+
+def _so_texto(fragmento_html: str) -> str:
+    """The termo is HTML (it is a panel page); the console gets its words."""
+    t = re.sub(r"<(h2|h3)>", "\n\n", fragmento_html)
+    t = re.sub(r"</?(p|li|ul|ol|h2|h3)[^>]*>", "\n", t)
+    t = re.sub(r"<[^>]+>", "", t)
+    t = html.unescape(t)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
+def _brl(cents: int) -> str:
+    inteiro, c = divmod(abs(cents), 100)
+    return f"R$ {inteiro:,}".replace(",", ".") + f",{c:02d}"
+
+
+class Assistente:
+    def __init__(self, console: Console | None = None, *,
+                 consultar_cnpj=cnpj_mod.consultar, sefin=None,
+                 cliente_erp=None, hoje: date | None = None,
+                 instalar_servico=None):
+        self.c = console or Console()
+        self.p = Plano()
+        self._consultar_cnpj = consultar_cnpj
+        self._sefin = sefin                 # tests: a fake SEFIN client
+        self._cliente_erp = cliente_erp     # tests: (cfg) -> fake ERP client
+        self._hoje = hoje or date.today()
+        self._instalar_servico = instalar_servico
+        self._tmp: Path | None = None
+        self._env_antes: dict[str, str] | None = None
+
+    # -- staging: a washfiscal Config that lives in a temp folder -------------
+
+    def _cfg(self, **extra: str):
+        """A `washfiscal` Config over a private temporary folder.
+
+        Built from scratch each time, from the plan so far, so a step never
+        reads a value an earlier step did not establish.
+        """
+        from washfiscal.config import Config
+        from washfiscal import segredo
+        if self._tmp is None:
+            # mkdtemp is 0700 on POSIX already; on Windows the folder would
+            # inherit the user's TEMP ACL, so it gets the private one.
+            self._tmp = Path(tempfile.mkdtemp(prefix="autonf-assistente-"))
+            if os.name == "nt":
+                segredo.restringir(self._tmp)
+            self._env_antes = dict(os.environ)
+        pfx = self._tmp / "a1.pfx"
+        if self.p.pfx and not pfx.exists():
+            segredo.gravar(pfx, self.p.pfx)
+        env = {
+            "WASHFISCAL_DATA_DIR": str(self._tmp / "dados"),
+            "WASHFISCAL_LOG_DIR": "",
+            "WASHFISCAL_PFX_PATH": str(pfx),
+            "WASHFISCAL_PFX_PASSWORD": self.p.pfx_senha or "x",
+            "WASHFISCAL_CNPJ": self.p.cnpj or "00000000000000",
+            "WASHFISCAL_COD_MUNICIPIO": (self.p.empresa.cod_municipio
+                                         if self.p.empresa else "0000000"),
+            "WASHFISCAL_COD_TRIB_NACIONAL": self.p.fiscal.get(
+                "cod_trib_nacional", "141001"),
+            "WASHFISCAL_AMBIENTE": "homologacao",
+            "WASHFISCAL_ERP": self.p.erp,
+            "WASHFISCAL_PORTALS": "vendtef,payblu",
+            "WASHFISCAL_VENDPAGO_USERNAME": self.p.erp_usuario,
+            "WASHFISCAL_VENDPAGO_PASSWORD": self.p.erp_senha,
+            "WASHFISCAL_BANCO": self.p.banco,
+            "WASHFISCAL_OID": self.p.oid,
+            "WASHFISCAL_TIMEZONE": self.p.timezone,
+            "WASHFISCAL_HTTP_TIMEOUT": "90",
+        }
+        env.update(extra)
+        for k in [k for k in os.environ if k.startswith("WASHFISCAL_")]:
+            del os.environ[k]
+        os.environ.update(env)
+        return Config.from_env(dotenv=self._tmp / "nao-existe.env")
+
+    def _limpar(self) -> None:
+        if self._env_antes is not None:
+            os.environ.clear()
+            os.environ.update(self._env_antes)
+        if self._tmp is not None:
+            shutil.rmtree(self._tmp, ignore_errors=True)
+            self._tmp = None
+
+    # -- the steps -------------------------------------------------------------
+
+    def boas_vindas(self) -> None:
+        self.c.mostrar(f"{NEGRITO}AutoNF: instalação{NORMAL}\n")
+        self.c.mostrar(
+            "Este assistente prepara o sistema que emite as notas fiscais de "
+            "serviço (NFS-e) das vendas da sua lavanderia.\n\n"
+            "Tenha em mãos:\n"
+            "  - o certificado digital A1 da empresa, como ARQUIVO (.pfx ou .p12),"
+            " e a senha dele;\n"
+            "  - o usuário e a senha da VendPago;\n"
+            "  - a chave de acesso (50 números) de uma nota que você já emitiu "
+            "pelo Emissor Nacional (nfse.gov.br);\n"
+            "  - um aplicativo autenticador no celular (Google Authenticator, "
+            "Microsoft Authenticator...).\n\n"
+            "Nada é gravado até você confirmar no final. O sistema começa em "
+            "HOMOLOGAÇÃO: ele lê as vendas e mostra as notas que emitiria, mas "
+            "não emite nenhuma nota de verdade.\n")
+
+    def certificado(self) -> None:
+        from washfiscal.admin import certificado as cert_mod
+        self.c.mostrar(f"{NEGRITO}1. Certificado digital{NORMAL}")
+        self.c.mostrar(
+            "Só funciona o certificado A1, em arquivo. Um A3 (cartão ou token) "
+            "não funciona aqui: a chave dele não sai do dispositivo, e este "
+            "sistema precisa dela para assinar as notas sozinho.\n"
+            "Se o A1 está só instalado no Windows e você não tem o arquivo, "
+            "peça à certificadora o arquivo .pfx: ela sempre o entrega.")
+        while True:
+            caminho = self.c.arquivo("Arquivo do certificado (.pfx/.p12)")
+            try:
+                bruto = caminho.read_bytes()
+            except OSError as exc:
+                self.c.mostrar(f"Não consegui ler {caminho}: {exc}")
+                continue
+            senha = self.c.senha("Senha do certificado")
+            try:
+                info = cert_mod.inspect(bruto, senha)
+            except cert_mod.CertificadoInvalido as exc:
+                self.c.mostrar(str(exc))
+                continue
+            if info.days_left < 0:
+                raise Abortar(f"Este certificado venceu em "
+                              f"{info.expires.date():%d/%m/%Y}. Renove-o com a "
+                              "certificadora e rode o assistente de novo.")
+            if not info.cnpj:
+                raise Abortar(
+                    "Este certificado não é um e-CNPJ (não encontrei o CNPJ "
+                    "nele). As notas saem em nome da empresa, então o "
+                    "certificado tem de ser o da empresa.")
+            self.p.pfx, self.p.pfx_senha = bruto, senha
+            self.p.titular, self.p.cnpj = info.titular, info.cnpj
+            self.p.validade = f"{info.expires.date():%d/%m/%Y}"
+            self.c.mostrar(f"\n  Titular: {info.titular}\n  CNPJ: {info.cnpj}\n"
+                           f"  Válido até {self.p.validade} "
+                           f"({info.days_left} dias)\n")
+            if info.days_left < 30:
+                self.c.mostrar(f"{VERMELHO}Atenção: vence em {info.days_left} "
+                               f"dias. Sem certificado válido nenhuma nota é "
+                               f"emitida.{NORMAL}")
+            return
+
+    def empresa(self) -> None:
+        self.c.mostrar(f"{NEGRITO}2. A empresa{NORMAL}")
+        try:
+            e = self._consultar_cnpj(self.p.cnpj)
+        except cnpj_mod.ConsultaFalhou as exc:
+            raise Abortar(
+                "Não consegui consultar o CNPJ na base pública da Receita "
+                f"agora ({exc}). Verifique a internet e tente de novo em "
+                "alguns minutos.")
+        self.c.mostrar(
+            "É isto que a base pública da Receita diz sobre o CNPJ do "
+            "certificado:\n"
+            f"  Razão social: {e.razao_social}\n"
+            f"  Nome fantasia: {e.nome_fantasia or '-'}\n"
+            f"  Município: {e.municipio}/{e.uf} (IBGE {e.cod_municipio})\n"
+            f"  Endereço: {e.endereco or '-'}\n"
+            f"  Simples Nacional: "
+            f"{ {True: 'optante', False: 'NÃO optante', None: 'não informado'}[e.simples] }\n")
+        if e.uf in cnpj_mod.FUSO_DIFERENTE:
+            raise Abortar(
+                f"Sua empresa fica em {e.uf}, num fuso horário diferente do de "
+                "Brasília. Este sistema ainda marca a data das notas pelo "
+                "horário de Brasília, e uma venda perto da meia-noite poderia "
+                "cair no dia errado. Isso ainda não foi decidido para o seu "
+                "estado: fale com quem lhe passou o sistema antes de instalar.")
+        if e.simples is False:
+            raise Abortar(
+                "A Receita diz que esta empresa não é optante do Simples "
+                "Nacional. As notas deste sistema são montadas para ME/EPP do "
+                "Simples; para outro regime elas sairiam erradas. Fale com o "
+                "seu contador e com quem lhe passou o sistema.")
+        if not self.c.confirmar("Estes dados são da sua empresa?", True):
+            raise Abortar("Confira o certificado escolhido: os dados acima vêm "
+                          "do CNPJ que está nele.")
+        self.p.empresa = e
+
+    def regras(self) -> None:
+        """Rules from a nota he issued, which also answers whether his
+        município is on SEFIN Nacional at all: SEFIN Nacional can only return
+        a nota for his CNPJ if his município issues through it."""
+        from washfiscal import perfil
+        from washfiscal.admin import importar
+        from washfiscal.config import parse_aliquota
+        self.c.mostrar(f"{NEGRITO}3. Regras fiscais, a partir de uma nota sua{NORMAL}")
+        self.c.mostrar(
+            "Cole a chave de acesso (50 números) de uma nota de serviço que você "
+            "já emitiu pelo Emissor Nacional para a lavanderia. O sistema lê "
+            "nela o código do serviço e o regime, usando o seu certificado.\n"
+            "Se o seu município não emite pelo Emissor Nacional, a consulta não "
+            "encontra nada e este sistema não serve para você: melhor saber "
+            "agora.")
+        while True:
+            chave = self.c.perguntar("Chave de acesso")
+            cfg = self._cfg()
+            try:
+                proposta = importar.importar(cfg, chave, sefin=self._sefin)
+                break
+            except importar.ImportError_ as exc:
+                msg = str(exc)
+                if "outro CNPJ" in msg or "município" in msg:
+                    raise Abortar(msg + " Nada foi gravado.")
+                self.c.mostrar(msg)
+                if not self.c.confirmar("Tentar outra chave?", True):
+                    raise Abortar(
+                        "Sem uma nota sua emitida pelo Emissor Nacional não dá "
+                        "para saber as suas regras fiscais nem se o seu "
+                        "município emite por ele. Nada foi gravado.")
+        self.p.chave = proposta.chave
+        self.p.nota_resumo = proposta.resumo()
+        self.p.nota_serie = proposta.serie
+        self.c.mostrar(f"\nÉ isto que {proposta.resumo()} diz:")
+        valores: dict[str, str] = {}
+        for campo in perfil.FISCAL.campos:
+            # Only the allowlist the import reads (importar rule 2); the
+            # descrições are templates and never come from a nota.
+            if campo.nome not in dict(importar.CAMPOS):
+                continue
+            atual = proposta.campos.get(campo.nome, "")
+            self.c.mostrar(f"\n  {campo.rotulo}: {atual or '(não veio na nota)'}"
+                           f"\n    {campo.ajuda}")
+            while True:
+                valor = self.c.perguntar("  Confirme ou corrija", atual)
+                try:
+                    valores[campo.nome] = perfil.FISCAL.validar(
+                        campo.nome, valor, "homologacao")
+                    break
+                except perfil.PerfilInvalido as exc:
+                    self.c.mostrar(f"  {exc}")
+        # The descrições are never copied from his nota (importar rule: a nota
+        # carries one rendered instance, and a template copied from it would
+        # freeze that date onto every future nota). The proposal is
+        # washfiscal's own default wording, which he confirms or rewrites.
+        padrao = self._cfg()
+        self.c.mostrar(
+            "\n  Agora o texto que vai na descrição de cada nota. Os campos entre "
+            "chaves são preenchidos pelo sistema: {product} o produto, "
+            "{paid_at} data e hora da venda, {date} a data da recarga.")
+        for nome, sugestao in (("descricao_servico", padrao.descricao_servico),
+                               ("descricao_recarga", padrao.descricao_recarga)):
+            campo = perfil.FISCAL.por_nome[nome]
+            self.c.mostrar(f"\n  {campo.rotulo}\n    {campo.ajuda}")
+            while True:
+                valor = self.c.perguntar("  Confirme ou corrija", sugestao)
+                try:
+                    valores[nome] = perfil.FISCAL.validar(nome, valor,
+                                                          "homologacao")
+                    break
+                except perfil.PerfilInvalido as exc:
+                    self.c.mostrar(f"  {exc}")
+        if "cod_trib_nacional" not in valores or not valores["cod_trib_nacional"]:
+            raise Abortar("Sem o código de tributação nacional nenhuma nota "
+                          "pode ser montada.")
+        # E0160 (2026-11-26): SEFIN rejects a DPS whose Simples situation
+        # disagrees with its registry. Show any disagreement now.
+        if self.p.empresa and self.p.empresa.simples is None:
+            self.c.mostrar(
+                f"{VERMELHO}A base pública não informou se a empresa é do "
+                f"Simples Nacional. As notas deste sistema declaram ME/EPP "
+                f"optante; confirme isso com o seu contador.{NORMAL}")
+        self.p.fiscal = valores
+
+        self.c.mostrar(f"\n  Alíquota do Simples na nota: "
+                       f"{proposta.aliquota or '(não veio)'}%")
+        if proposta.aliquota_zero:
+            self.c.mostrar(
+                f"{VERMELHO}  A sua nota diz 0,00%: isso declara o serviço como "
+                f"não tributado. Não use esse valor sem falar com o seu "
+                f"contador.{NORMAL}")
+        sugestao = "" if proposta.aliquota_zero else proposta.aliquota
+        while True:
+            bruto = self.c.perguntar(
+                "  Alíquota atual do Simples, em % (a do seu contador)", sugestao)
+            try:
+                self.p.aliquota = parse_aliquota(bruto, "a alíquota")
+                break
+            except SystemExit as exc:
+                self.c.mostrar(f"  {exc}")
+        self.c.mostrar(
+            "  Ela fica só como ponto de partida: a confirmação de verdade é na "
+            "página Alíquota do painel, que vale por 90 dias.\n")
+
+    def erp(self) -> None:
+        from washfiscal.ingest import erp as erp_mod
+        from washfiscal.ingest import models
+        self.c.mostrar(f"{NEGRITO}4. O sistema de vendas{NORMAL}")
+        escolha = self.c.escolher("Qual sistema a lavanderia usa?", ["VendPago"])
+        self.p.erp = ("vendpago",)[escolha]
+        while True:
+            self.p.erp_usuario = self.c.perguntar("Usuário VendPago")
+            self.p.erp_senha = self.c.senha("Senha VendPago")
+            cfg = self._cfg()
+            cliente = (self._cliente_erp or erp_mod.cliente)(cfg)
+            try:
+                unidades = cliente.listar_unidades()
+                break
+            except erp_mod.AuthError:
+                self.c.mostrar("O login não foi aceito. Confira usuário e senha.")
+            except erp_mod.UnidadeDesconhecida:
+                raise Abortar("O login funcionou, mas não consegui ler a lista "
+                              "de lojas desta conta com segurança. Nada foi "
+                              "gravado; avise quem lhe passou o sistema.")
+            except erp_mod.PortalUnreachable:
+                self.c.mostrar("Não consegui falar com a VendPago agora. Isso "
+                               "não diz nada sobre a sua senha.")
+            if not self.c.confirmar("Tentar de novo?", True):
+                raise Abortar("Sem acesso à VendPago o sistema não lê vendas. "
+                              "Nada foi gravado.")
+        if not unidades:
+            raise Abortar("Esta conta da VendPago não acessa nenhuma loja.")
+        # No default, ever (CONTRACT §6): a franchise-owner login reaches every
+        # unit, and a guessed one declares another laundromat's sales.
+        self.c.mostrar("Esta conta acessa as lojas abaixo. Escolha a lavanderia "
+                       "cujas vendas este sistema vai declarar:")
+        i = self.c.escolher("Loja", [u.nome for u in unidades])
+        u = unidades[i]
+        self.p.banco, self.p.oid, self.p.unidade_nome = u.banco, str(u.oid), u.nome
+
+        cfg = self._cfg()
+        cliente = (self._cliente_erp or erp_mod.cliente)(cfg)
+        dias = [(self._hoje - timedelta(days=n)).isoformat() for n in (2, 1, 0)]
+        n = cents = 0
+        try:
+            cliente.login()
+            for portal in cfg.portals:
+                for dia in dias:
+                    for bruto in cliente.fetch_day(portal, dia):
+                        t = models.normalize(portal, bruto, cfg.timezone)
+                        if t is not None:
+                            n += 1
+                            cents += t.amount_cents
+        except erp_mod.PortalUnreachable:
+            raise Abortar("Entrei na VendPago mas não consegui ler os relatórios "
+                          "de venda agora. Tente de novo em alguns minutos.")
+        de, ate = date.fromisoformat(dias[0]), date.fromisoformat(dias[-1])
+        if n == 0:
+            self.c.mostrar(
+                f"{VERMELHO}Não li nenhuma venda de {de:%d/%m} a {ate:%d/%m} "
+                f"em {u.nome}.{NORMAL} Se a loja vendeu nesses dias, a loja "
+                "escolhida está errada.")
+            if not self.c.confirmar("Continuar mesmo assim?", False):
+                raise Abortar("Nada foi gravado.")
+        else:
+            self.c.mostrar(f"Conectado: li {n} vendas, {_brl(cents)}, de "
+                           f"{de:%d/%m} a {ate:%d/%m}, em {u.nome}.")
+        self.p.leitura = f"{n} vendas, {_brl(cents)}, {de:%d/%m} a {ate:%d/%m}"
+
+    def serie(self) -> None:
+        self.c.mostrar(f"\n{NEGRITO}5. Numeração das notas{NORMAL}")
+        self.c.mostrar(
+            "Cada ponto que emite notas por um CNPJ precisa da sua própria "
+            "série, senão os números colidem.")
+        outra = self.c.confirmar(
+            "Outra lavanderia (filial) do MESMO CNPJ já emite notas por este "
+            "sistema?", False)
+        serie = "1"
+        if outra:
+            while True:
+                serie = self.c.perguntar("Série desta lavanderia (2 a 899)", "2")
+                if serie.isdigit() and 2 <= int(serie) <= 899:
+                    break
+        if self.p.nota_serie and self.p.nota_serie.lstrip("0") == serie:
+            self.c.mostrar(
+                f"{VERMELHO}A sua nota manual usou a série {self.p.nota_serie}, a "
+                f"mesma que este sistema usaria.{NORMAL} Notas feitas à mão "
+                "devem ficar numa série que o sistema não usa; senão ele para de "
+                "emitir até alguém resolver.")
+            while True:
+                serie = self.c.perguntar("Escolha outra série para o sistema "
+                                         "(1 a 899)")
+                if (serie.isdigit() and 1 <= int(serie) <= 899
+                        and serie != self.p.nota_serie.lstrip("0")):
+                    break
+        self.p.serie = serie
+
+    def portal(self) -> None:
+        from washfiscal import perfil
+        e = self.p.empresa
+        self.c.mostrar(f"\n{NEGRITO}6. Como a página do cliente apresenta a "
+                       f"empresa{NORMAL}")
+        propostas = {
+            "empresa_nome": (e.nome_fantasia or e.razao_social)[:60],
+            "empresa_razao": e.razao_social[:80],
+            "empresa_cidade": f"{e.municipio}/{e.uf}"[:40],
+            "endereco": e.endereco[:120],
+            "whatsapp": "",
+        }
+        valores = {}
+        for nome, sugestao in propostas.items():
+            campo = perfil.PORTAL.por_nome[nome]
+            while True:
+                v = self.c.perguntar(f"  {campo.rotulo}", sugestao)
+                try:
+                    valores[nome] = perfil.PORTAL.validar(nome, v, "homologacao")
+                    break
+                except perfil.PerfilInvalido as exc:
+                    self.c.mostrar(f"  {exc}")
+        self.p.portal = valores
+
+    def termo(self) -> None:
+        from washfiscal.admin import termo as termo_mod
+        self.c.mostrar(f"\n{NEGRITO}7. Termo de responsabilidade{NORMAL}")
+        self.c.mostrar(
+            f"{VERMELHO}Aviso: este é o termo do modelo hospedado (versão "
+            f"{termo_mod.TERMO_VERSAO}). A versão para um teste instalado no "
+            f"seu próprio computador ainda está sendo escrita.{NORMAL} Aceitar "
+            "ou não aceitar não muda o que o sistema faz: o termo registra quem "
+            "decide o quê, não liga nem desliga nada.\n")
+        cfg = self._cfg()
+        self.c.mostrar(_so_texto(termo_mod.texto(cfg)))
+        self.p.termo_aceito = self.c.confirmar("\nVocê aceita o termo?", False)
+
+    def login(self) -> None:
+        from washfiscal.admin import auth, inscricao
+        self.c.mostrar(f"\n{NEGRITO}8. Seu acesso ao painel{NORMAL}")
+        self.p.usuario = self.c.perguntar("Nome de usuário", "admin")
+        while True:
+            s1 = self.c.senha(f"Senha (mínimo {inscricao.SENHA_MINIMA} caracteres)")
+            if len(s1) < inscricao.SENHA_MINIMA:
+                self.c.mostrar("Senha curta demais.")
+                continue
+            if self.c.senha("Repita a senha") != s1:
+                self.c.mostrar("As senhas não conferem.")
+                continue
+            break
+        self.p.senha_hash = auth.hash_password(s1)
+        self.c.mostrar(
+            "\nAgora o aplicativo autenticador. Ele é obrigatório para passar à "
+            "produção; na homologação é opcional, mas configure já.")
+        if not self.c.confirmar("Configurar o autenticador agora?", True):
+            self.p.totp = ""
+            return
+        segredo_totp = auth.new_totp_secret()
+        uri = auth.otpauth_uri(self.p.usuario, segredo_totp,
+                               issuer="AutoNF")
+        try:
+            import segno
+            import io
+            buf = io.StringIO()
+            segno.make(uri, error="m").terminal(out=buf, compact=True)
+            self.c.mostrar(buf.getvalue())
+        except Exception:
+            pass
+        self.c.mostrar(f"Leia o QR acima no aplicativo, ou digite a chave: "
+                       f"{segredo_totp}")
+        while True:
+            codigo = self.c.perguntar("Código de 6 números que o aplicativo mostra")
+            if auth.verify_totp(segredo_totp, codigo) is not None:
+                break
+            self.c.mostrar("Código não confere. Veja se o relógio do celular está "
+                           "certo e digite o código atual.")
+        self.p.totp = segredo_totp
+
+    def resumo(self) -> bool:
+        p, e = self.p, self.p.empresa
+        self.c.mostrar(f"\n{NEGRITO}Confira antes de instalar{NORMAL}")
+        self.c.mostrar(
+            f"  Empresa: {e.razao_social}, CNPJ {p.cnpj}\n"
+            f"  Município: {e.municipio}/{e.uf} (IBGE {e.cod_municipio})\n"
+            f"  Certificado: {p.titular}, válido até {p.validade}\n"
+            f"  Loja VendPago: {p.unidade_nome} (lido: {p.leitura})\n"
+            f"  Regras ({p.nota_resumo}): "
+            + ", ".join(f"{k}={v}" for k, v in p.fiscal.items()) + "\n"
+            f"  Alíquota de partida: {p.aliquota}% (confirmar no painel)\n"
+            f"  Série das notas: {p.serie}\n"
+            f"  Termo: {'aceito' if p.termo_aceito else 'não aceito'}\n"
+            f"  Login: {p.usuario}, autenticador "
+            f"{'configurado' if p.totp else 'NÃO configurado'}\n"
+            f"  Ambiente: HOMOLOGAÇÃO (nenhuma nota de verdade é emitida)\n")
+        return self.c.confirmar("Instalar e começar a homologação?", False)
+
+    # -- the one step that writes ------------------------------------------------
+
+    def valores_env(self) -> dict[str, str]:
+        p = self.p
+        return {
+            "WASHFISCAL_AMBIENTE": "homologacao",
+            "WASHFISCAL_ROLE": "production",
+            # Per transaction from the start: in homologação it issues nothing
+            # (`Runner.pode_emitir`, CONTRACT §4.2c) and the previews and the
+            # audit read exactly as produção would.
+            "WASHFISCAL_POLICY": "per_transaction",
+            "WASHFISCAL_ERP": p.erp,
+            "WASHFISCAL_PORTALS": "vendtef,payblu",
+            "WASHFISCAL_CNPJ": p.cnpj,
+            "WASHFISCAL_COD_MUNICIPIO": p.empresa.cod_municipio,
+            "WASHFISCAL_SERIE_DPS": p.serie,
+            "WASHFISCAL_TIMEZONE": p.timezone,
+            "WASHFISCAL_HTTP_TIMEOUT": "90",
+            "WASHFISCAL_ALIQUOTA_SN": p.aliquota,
+            "WASHFISCAL_COD_TRIB_NACIONAL": p.fiscal["cod_trib_nacional"],
+        }
+
+    def aplicar(self) -> None:
+        """Write everything, in an order where a failure leaves nothing.
+
+        Refuses an existing installation outright: re-running over a database
+        is how a sequence gets restored behind SEFIN's back (CONTRACT §4.2b),
+        and the wizard is for a first install only.
+        """
+        from washfiscal import perfil, segredo
+        from washfiscal.admin import certificado, credenciais, inscricao, termo
+        if (locais.pasta_dados() / "washfiscal.db").exists() \
+                or locais.arquivo_env().exists():
+            raise Abortar("Já existe uma instalação neste computador. O "
+                          "assistente não instala por cima de uma instalação "
+                          "existente; nada foi alterado.")
+        self._limpar()
+        escritos: list[Path] = []
+        os.environ[segredo.CONTA_ENV] = locais.SID_SERVICO
+        segredo._sid_atual = None
+        try:
+            acl.preparar_pastas()
+            instalacao.gravar_segredos({"pfx_password": secrets.token_urlsafe(32)})
+            escritos.append(locais.arquivo_segredos())
+            instalacao.gravar_env(self.valores_env())
+            escritos.append(locais.arquivo_env())
+            cfg = instalacao.config_washfiscal()
+            certificado.install(cfg, self.p.pfx, self.p.pfx_senha)
+            escritos.append(locais.caminho_pfx())
+            quem = self.p.usuario
+            credenciais.salvar(cfg, {
+                "vendpago_username": self.p.erp_usuario,
+                "vendpago_password": self.p.erp_senha,
+                "banco": self.p.banco, "oid": self.p.oid,
+                "unidade_nome": self.p.unidade_nome,
+            }, quem)
+            escritos.append(cfg.data_dir / perfil.CREDENCIAIS.marker)
+            perfil.FISCAL.gravar(cfg.data_dir, self.p.fiscal, quem, cfg.ambiente)
+            escritos.append(cfg.data_dir / perfil.FISCAL.marker)
+            perfil.PORTAL.gravar(cfg.data_dir, self.p.portal, quem, cfg.ambiente)
+            escritos.append(cfg.data_dir / perfil.PORTAL.marker)
+            inscricao.gravar(cfg.data_dir, self.p.usuario, self.p.senha_hash,
+                             self.p.totp or None)
+            escritos.append(cfg.data_dir / "config-admin.json")
+            if self.p.termo_aceito:
+                termo.registrar(cfg.data_dir, quem)
+                escritos.append(termo.marker_path(cfg.data_dir))
+            if self._instalar_servico is not None:
+                self._instalar_servico()
+        except BaseException:
+            for caminho in reversed(escritos):
+                Path(caminho).unlink(missing_ok=True)
+            raise
+        finally:
+            self.p.pfx_senha = self.p.erp_senha = ""
+
+    def rodar(self) -> int:
+        try:
+            self.boas_vindas()
+            self.certificado()
+            self.empresa()
+            self.regras()
+            self.erp()
+            self.serie()
+            self.portal()
+            self.termo()
+            self.login()
+            if not self.resumo():
+                raise Abortar("Instalação cancelada. Nada foi gravado.")
+            self.aplicar()
+        except Abortar as exc:
+            self.c.mostrar(f"\n{VERMELHO}{exc}{NORMAL}")
+            return 1
+        except KeyboardInterrupt:
+            self.c.mostrar("\nInterrompido. Nada foi gravado.")
+            return 1
+        finally:
+            self._limpar()
+        self.c.mostrar(
+            f"\n{NEGRITO}Instalado.{NORMAL} O serviço está rodando em "
+            "homologação. O ícone do AutoNF na bandeja (perto do relógio) "
+            "mostra se está tudo bem; clique nele para abrir o painel.")
+        return 0
