@@ -25,7 +25,8 @@ def empresa(**muda):
 
 
 def respostas(*, chave=CHAVE, aliquota=None, loja=1, filial=False,
-              termo=True, confirma=True, extra_serie=(), cores=None):
+              termo=True, confirma=True, extra_serie=(), cores=None,
+              logo=()):
     return [
         "export-pw",                  # senha do certificado
         True,                         # os dados são da empresa
@@ -40,6 +41,7 @@ def respostas(*, chave=CHAVE, aliquota=None, loja=1, filial=False,
         *extra_serie,
         None, None, None, None, None,  # portal: aceita as propostas
         *([True, *cores] if cores else [None]),  # cores: padrão, ou estas
+        *([True, *logo] if logo else [None]),    # logotipo: não, ou estes passos
         termo,                        # aceita o termo
         None,                         # usuário: admin
         SENHA, SENHA,
@@ -276,3 +278,73 @@ def test_chosen_colours_reach_the_portal_and_a_bad_one_is_asked_again(
     b = Branding.from_env(cfg.cnpj, cfg.data_dir, cfg.ambiente)
     assert (b.tema.primaria, b.tema.destaque, b.tema.fundo) == (
         "#041e52", tema.PADRAO_DESTAQUE, "#f0f7fb")
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+
+
+def test_without_a_logo_the_portal_gets_none(raiz, arquivo_pfx):
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    assert locais.logo_da_empresa() is None
+    assert "WASHFISCAL_LOGO_PATH" not in instalacao.ambiente_processo({})
+
+
+def test_a_chosen_logo_is_copied_and_served(raiz, arquivo_pfx, tmp_path):
+    """The bad file is refused by its bytes, the good one is copied into
+    config, and the portal's Branding points at the copy, never at the
+    original, which may be on a USB stick."""
+    falso = tmp_path / "logo.png"
+    falso.write_bytes(b"<svg onload='x'/>")       # named .png, is not one
+    bom = tmp_path / "marca.png"
+    bom.write_bytes(PNG)
+    r = Roteiro(respostas(logo=(True,)), arquivo=arquivo_pfx,
+                logos=[falso, bom])
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    assert "não é uma imagem PNG, JPG ou WEBP" in r.texto
+    copia = locais.pasta_config() / "logo.png"
+    assert copia.read_bytes() == PNG
+    from washfiscal.config import Branding
+    cfg = instalacao.config_washfiscal()
+    assert Branding.from_env(cfg.cnpj).logo_path == copia
+
+
+def test_giving_up_on_the_logo_installs_without_one(raiz, arquivo_pfx, tmp_path):
+    r = Roteiro(respostas(logo=(False,)), arquivo=arquivo_pfx,
+                logos=[tmp_path / "nao-existe.png"])
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    assert "Não consegui ler" in r.texto
+    assert locais.logo_da_empresa() is None
+
+
+@pytest.mark.parametrize("dados,ext", [
+    (PNG, ".png"),
+    (b"\xff\xd8\xff\xe0" + b"\0" * 16, ".jpg"),
+    (b"RIFF\0\0\0\0WEBPVP8 ", ".webp"),
+])
+def test_the_logo_type_comes_from_its_bytes(dados, ext):
+    assert instalacao.extensao_logo(dados) == ext
+
+
+@pytest.mark.parametrize("dados", [
+    b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+    b"GIF89a",
+    PNG + b"\0" * instalacao.LOGO_MAXIMO,
+])
+def test_anything_else_is_refused(dados):
+    with pytest.raises(instalacao.LogoInvalido):
+        instalacao.extensao_logo(dados)
+
+
+def test_a_logo_dropped_in_config_by_hand_is_picked_up(raiz, arquivo_pfx):
+    """The support path for an existing install: an administrator copies the
+    file into config and restarts the service; no line to edit."""
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    (locais.pasta_config() / "logo.webp").write_bytes(b"RIFF\0\0\0\0WEBP")
+    env = instalacao.ambiente_processo({})
+    assert env["WASHFISCAL_LOGO_PATH"] == str(locais.pasta_config() / "logo.webp")

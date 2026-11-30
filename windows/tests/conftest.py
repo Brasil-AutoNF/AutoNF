@@ -117,8 +117,10 @@ class FakeERP:
 class Roteiro:
     """A scripted console: answers in order, everything said recorded."""
 
-    def __init__(self, respostas, arquivo: Path | None = None):
+    def __init__(self, respostas, arquivo: Path | None = None,
+                 logos: list[Path] | None = None):
         self.respostas = list(respostas)
+        self._logos = list(logos or [])
         self.dito: list[str] = []
         self.perguntas: list[str] = []
         self._arquivo = arquivo
@@ -147,8 +149,10 @@ class Roteiro:
         self.dito.append(" | ".join(opcoes))
         return self._proxima(rotulo)
 
-    def arquivo(self, rotulo):
+    def arquivo(self, rotulo, tipos=None):
         self.perguntas.append(rotulo)
+        if "logotipo" in rotulo:
+            return self._logos.pop(0)
         return self._arquivo
 
     @property

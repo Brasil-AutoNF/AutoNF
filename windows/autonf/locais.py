@@ -87,6 +87,22 @@ def arquivo_env() -> Path:
     return pasta_config() / "autonf.env"
 
 
+# The company's logo, if it has one: a file in `config`, never a setting.
+# `autonf.env` accepts only its own fixed keys, and a path the portal opens
+# and serves must not be something a line of text can point anywhere (the
+# engine's CONTRACT §4.4d says the same of WASHFISCAL_LOGO_PATH). The service
+# computes that variable from whichever of these exists, in this order.
+NOMES_LOGO = ("logo.webp", "logo.png", "logo.jpg")
+
+
+def logo_da_empresa() -> Path | None:
+    for nome in NOMES_LOGO:
+        p = pasta_config() / nome
+        if p.is_file():
+            return p
+    return None
+
+
 def arquivo_segredos() -> Path:
     return pasta_config() / "segredos.bin"
 

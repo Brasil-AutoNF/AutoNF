@@ -55,7 +55,45 @@ CHAVES = (
 # Set by the service from `locais`, never stored: moving %ProgramData% must not
 # leave the configuration pointing at the old place.
 CALCULADAS = ("WASHFISCAL_DATA_DIR", "WASHFISCAL_PFX_PATH",
-              "WASHFISCAL_LOG_DIR", "WASHFISCAL_PFX_PASSWORD")
+              "WASHFISCAL_LOG_DIR", "WASHFISCAL_PFX_PASSWORD",
+              "WASHFISCAL_LOGO_PATH")
+
+LOGO_MAXIMO = 2 * 1024 * 1024
+
+
+class LogoInvalido(ValueError):
+    """Not a PNG, JPEG or WEBP, or too big for a page header."""
+
+
+def extensao_logo(dados: bytes) -> str:
+    """The file's real type, read from its first bytes, never its name.
+
+    SVG is refused on purpose: it is a document that can carry script, and
+    the portal serves the logo from its own address. A raster image is only
+    pixels.
+    """
+    if len(dados) > LOGO_MAXIMO:
+        raise LogoInvalido(
+            f"O arquivo tem {len(dados) // 1024} KB; o máximo é "
+            f"{LOGO_MAXIMO // (1024 * 1024)} MB.")
+    if dados.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if dados[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if dados[:4] == b"RIFF" and dados[8:12] == b"WEBP":
+        return ".webp"
+    raise LogoInvalido("O arquivo não é uma imagem PNG, JPG ou WEBP.")
+
+
+def gravar_logo(dados: bytes) -> Path:
+    """Into `config`, under its canonical name, replacing any other."""
+    destino = locais.pasta_config() / f"logo{extensao_logo(dados)}"
+    for nome in locais.NOMES_LOGO:
+        outro = locais.pasta_config() / nome
+        if outro != destino:
+            outro.unlink(missing_ok=True)
+    acl.gravar_herdando(destino, dados)
+    return destino
 
 _LINHA = re.compile(r"^(WASHFISCAL_[A-Z0-9_]+)=(.*)$")
 
@@ -147,6 +185,9 @@ def ambiente_processo(base: dict[str, str] | None = None) -> dict[str, str]:
         "TMP": str(tmp),
         "PYTHONIOENCODING": "utf-8",
     })
+    logo = locais.logo_da_empresa()
+    if logo is not None:
+        env["WASHFISCAL_LOGO_PATH"] = str(logo)
     return env
 
 

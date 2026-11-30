@@ -47,9 +47,12 @@ Depois de instalado, um assistente no console pede, nesta ordem: o
 certificado, os dados da empresa (consultados pelo CNPJ), as regras fiscais
 (importadas de uma nota que você já emitiu), o acesso ao VendPago, a série da
 DPS, como o portal apresenta a empresa (nome, contato e, se quiser, as três
-cores da página), o termo de responsabilidade e o login do painel. O logotipo
-e as cores podem ser trocados depois; um tema é só isso, três cores e uma
-imagem, nunca um código que o programa execute.
+cores da página e o logotipo), o termo de responsabilidade e o login do
+painel. As cores mudam depois no painel. Para trocar o logotipo, copie a
+imagem (PNG, JPG ou WEBP, até 2 MB) para `C:\ProgramData\AutoNF\config\`
+com o nome `logo.png`, `logo.jpg` ou `logo.webp` e reinicie o serviço AutoNF.
+Um tema é só isso, três cores e uma imagem, nunca um código que o programa
+execute.
 
 ## O que ele faz, e o que não faz
 

@@ -76,7 +76,9 @@ class Console:
             if r.isdigit() and 1 <= int(r) <= len(opcoes):
                 return int(r) - 1
 
-    def arquivo(self, rotulo: str) -> Path:
+    def arquivo(self, rotulo: str,
+                tipos: tuple[str, str] = ("Certificado A1", "*.pfx *.p12")
+                ) -> Path:
         """A file picker when there is a desktop, a typed path otherwise."""
         try:
             import tkinter
@@ -86,7 +88,7 @@ class Console:
             raiz.attributes("-topmost", True)
             escolhido = filedialog.askopenfilename(
                 title=rotulo,
-                filetypes=[("Certificado A1", "*.pfx *.p12"), ("Todos", "*.*")])
+                filetypes=[tipos, ("Todos", "*.*")])
             raiz.destroy()
             if escolhido:
                 return Path(escolhido)
@@ -120,6 +122,7 @@ class Plano:
     leitura: str = ""
     serie: str = "1"
     portal: dict[str, str] = field(default_factory=dict)
+    logo: bytes = b""
     termo_aceito: bool = False
     usuario: str = ""
     senha_hash: str = ""
@@ -549,6 +552,29 @@ class Assistente:
                     self.c.mostrar(f"  {exc}")
         valores.update(self._cores())
         self.p.portal = valores
+        self.p.logo = self._logo()
+
+    def _logo(self) -> bytes:
+        """The company's logo, optional. Checked by its bytes now, copied into
+        `config` only when everything else is written (`aplicar`)."""
+        if not self.c.confirmar(
+                "  Quer usar o logotipo da empresa na página do cliente? (Sem "
+                "ele, a página mostra um desenho genérico nas cores "
+                "escolhidas.)", False):
+            return b""
+        while True:
+            caminho = self.c.arquivo("Arquivo do logotipo (PNG, JPG ou WEBP)",
+                                     ("Imagem", "*.png *.jpg *.jpeg *.webp"))
+            try:
+                dados = Path(caminho).read_bytes()
+                instalacao.extensao_logo(dados)
+                return dados
+            except (OSError, instalacao.LogoInvalido) as exc:
+                motivo = (str(exc) if isinstance(exc, instalacao.LogoInvalido)
+                          else "Não consegui ler esse arquivo.")
+                self.c.mostrar(f"  {motivo}")
+            if not self.c.confirmar("  Escolher outro arquivo?", True):
+                return b""
 
     def _cores(self) -> dict[str, str]:
         """The portal's three colours, optional (engine CONTRACT §4.7).
@@ -646,6 +672,7 @@ class Assistente:
             + ", ".join(f"{k}={v}" for k, v in p.fiscal.items()) + "\n"
             f"  Alíquota de partida: {p.aliquota}% (confirmar no painel)\n"
             f"  Série das notas: {p.serie}\n"
+            f"  Logotipo: {'o da empresa' if p.logo else 'genérico'}\n"
             f"  Termo: {'aceito' if p.termo_aceito else 'não aceito'}\n"
             f"  Login: {p.usuario}, autenticador "
             f"{'configurado' if p.totp else 'NÃO configurado'}\n"
@@ -713,6 +740,8 @@ class Assistente:
             escritos.append(cfg.data_dir / perfil.FISCAL.marker)
             perfil.PORTAL.gravar(cfg.data_dir, self.p.portal, quem, cfg.ambiente)
             escritos.append(cfg.data_dir / perfil.PORTAL.marker)
+            if self.p.logo:
+                escritos.append(instalacao.gravar_logo(self.p.logo))
             inscricao.gravar(cfg.data_dir, self.p.usuario, self.p.senha_hash,
                              self.p.totp or None)
             escritos.append(cfg.data_dir / "config-admin.json")
