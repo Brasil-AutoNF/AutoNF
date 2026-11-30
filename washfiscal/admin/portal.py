@@ -48,7 +48,8 @@ from zoneinfo import ZoneInfo
 
 from . import cartaz
 from .. import perfil
-from ..config import Branding, Config
+from .. import tema as tema_mod
+from ..config import _PACKAGED_LOGO, Branding, Config
 from ..fiscal import danfse
 from ..ingest.clients import cpf_is_valid
 
@@ -282,43 +283,47 @@ def query_recibo(conn: sqlite3.Connection, chave: str,
 
 # --- rendering ---------------------------------------------------------------
 
-# Palette: navy #041E52, blue #2BA6DA, sky #5FCEFF; typeface Sora (SIL OFL
-# 1.1, self-hosted at /font). The logo is per-deployment (WASHFISCAL_LOGO_PATH).
+# Colours are the deployment's theme (`tema.py`, §4.7): `Tema.css()` defines
+# the `--cor-*` properties in front of this sheet. The warning colours below
+# (the not-produção banner, the "sem tomador" note, the contact box) stay
+# literal on purpose, because they carry meaning no brand may restyle.
+# Typeface Sora (SIL OFL 1.1, self-hosted at /font). The logo is
+# per-deployment (WASHFISCAL_LOGO_PATH).
 _STYLE = """
 @font-face { font-family: Sora; font-style: normal; font-weight: 100 800;
        font-display: swap; src: url('/font') format('woff2'); }
 :root { color-scheme: light; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: Sora, system-ui, -apple-system, sans-serif;
-       background: #f0f7fb; color: #041e52; }
+       background: var(--cor-fundo); color: var(--cor-primaria); }
 main { max-width: 30rem; margin: 0 auto; padding: 1.25rem; }
 header { text-align: center; padding: 1.5rem 1rem 0.5rem; }
 header img { max-width: 15rem; width: 80%; height: auto; }
-header p { margin: 0.55rem 0 0; color: #3c5470; font-size: 0.95rem; }
+header p { margin: 0.55rem 0 0; color: var(--cor-texto-suave); font-size: 0.95rem; }
 form { display: flex; gap: 0.5rem; margin: 1rem 0; }
 input[type=text] { flex: 1; font-size: 1.1rem; padding: 0.65rem 0.8rem;
-       border: 1px solid #a9cde2; border-radius: 0.5rem; min-width: 0;
-       background: #fff; color: #041e52; }
-input[type=text]:focus { outline: 2px solid #2ba6da; border-color: #2ba6da; }
+       border: 1px solid var(--cor-borda); border-radius: 0.5rem; min-width: 0;
+       background: #fff; color: var(--cor-primaria); }
+input[type=text]:focus { outline: 2px solid var(--cor-destaque); border-color: var(--cor-destaque); }
 button { font-size: 1.05rem; padding: 0.65rem 1rem; border: 0; font-weight: 600;
-       border-radius: 0.5rem; background: #041e52; color: #fff;
+       border-radius: 0.5rem; background: var(--cor-primaria); color: #fff;
        font-family: inherit; }
-.card { background: #fff; border: 1px solid #cde4f0; border-radius: 0.6rem;
+.card { background: #fff; border: 1px solid var(--cor-borda-leve); border-radius: 0.6rem;
        padding: 0.8rem 1rem; margin: 0.6rem 0;
-       border-top: 3px solid #5fceff; }
-.card .valor { float: right; font-weight: 700; color: #041e52; }
-.card .quando { color: #3c5470; font-size: 0.85rem; }
+       border-top: 3px solid var(--cor-destaque); }
+.card .valor { float: right; font-weight: 700; color: var(--cor-primaria); }
+.card .quando { color: var(--cor-texto-suave); font-size: 0.85rem; }
 .card .desc { margin: 0.25rem 0; font-size: 0.95rem; overflow-wrap: anywhere; }
-.card a { color: #1583b4; font-weight: 600; text-decoration: none; }
+.card a { color: var(--cor-link); font-weight: 600; text-decoration: none; }
 .card.sem-tomador { border-top-color: #edd9a3; }
 .card .nota-aviso { background: #fff8e6; border-radius: 0.4rem; padding: 0.6rem 0.75rem;
        margin: 0.5rem 0; font-size: 0.85rem; color: #6b4e12; }
 .card .nota-aviso a { color: #7c1d12; white-space: nowrap; }
 .aviso { background: #fff8e6; border: 1px solid #edd9a3; border-radius: 0.6rem;
        padding: 0.8rem 1rem; margin: 0.8rem 0; font-size: 0.95rem; }
-.info { background: #eef7fd; border: 1px solid #a9cde2; border-left: 4px solid
-       #2ba6da; border-radius: 0.6rem; padding: 0.8rem 1rem; margin: 0.8rem 0;
-       font-size: 0.95rem; color: #1a3e66; }
+.info { background: var(--cor-info-fundo); border: 1px solid var(--cor-borda); border-left: 4px solid
+       var(--cor-destaque); border-radius: 0.6rem; padding: 0.8rem 1rem; margin: 0.8rem 0;
+       font-size: 0.95rem; color: var(--cor-primaria); }
 .contato { background: #fdf1f0; border: 1px solid #ebc5c0; border-left: 4px solid
        #c0392b; border-radius: 0.6rem; padding: 0.8rem 1rem; margin: 0.8rem 0;
        font-size: 0.95rem; color: #7c1d12; }
@@ -326,13 +331,13 @@ button { font-size: 1.05rem; padding: 0.65rem 1rem; border: 0; font-weight: 600;
        white-space: nowrap; }
 .avaliar { text-align: center; margin: 1.5rem 0 0.25rem; }
 .avaliar a { display: inline-block; padding: 0.6rem 1.2rem; border-radius: 2rem;
-       border: 1px solid #a9cde2; background: #fff; color: #041e52;
+       border: 1px solid var(--cor-borda); background: #fff; color: var(--cor-primaria);
        font-weight: 600; font-size: 0.95rem; text-decoration: none; }
-footer { text-align: center; color: #6d84a0; font-size: 0.8rem;
+footer { text-align: center; color: var(--cor-texto-suave); font-size: 0.8rem;
        padding: 1.5rem 1rem; }
-footer a { color: #6d84a0; }
+footer a { color: var(--cor-texto-suave); }
 .privacidade h2 { font-size: 1.15rem; }
-.privacidade p { font-size: 0.92rem; color: #23406a; }
+.privacidade p { font-size: 0.92rem; color: var(--cor-primaria); }
 .amb-teste { background: #fdf1f0; border: 2px solid #c0392b; border-radius: 0.6rem;
        padding: 0.8rem 1rem; margin: 0.9rem 0; font-size: 0.92rem; color: #7c1d12; }
 .amb-teste strong { display: block; text-transform: uppercase; font-size: 0.95rem;
@@ -397,7 +402,7 @@ def _page(body: str, b: Branding, ambiente: str) -> str:
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         "<meta name='robots' content='noindex'>"
         f"<title>Notas fiscais — {html.escape(b.titulo)}</title>"
-        f"<style>{_STYLE}</style>"
+        f"<style>{b.tema.css()}{_STYLE}</style>"
         "</head><body><main><header>"
         f"<img src='/logo' alt='{html.escape(b.nome, quote=True)}'>"
         "<p>Consulta de notas fiscais (NFS-e) — "
@@ -624,22 +629,22 @@ def render_results(document: str | None, rows: list[sqlite3.Row],
 # sheet styling and hides the screen-only chrome when printed. Self-contained,
 # like the rest of the portal: no external asset, no script, no cookie.
 _RECIBO_STYLE = """
-.folha { background: #fff; border: 1px solid #cde4f0; border-radius: 0.6rem;
+.folha { background: #fff; border: 1px solid var(--cor-borda-leve); border-radius: 0.6rem;
        padding: 1.4rem 1.5rem; margin: 1rem 0; }
 .folha h1 { font-size: 1.05rem; letter-spacing: 0.08em; text-transform: uppercase;
        margin: 1.2rem 0 0.2rem; text-align: center; }
-.emp { text-align: center; border-bottom: 2px solid #041e52; padding-bottom: 0.9rem; }
+.emp { text-align: center; border-bottom: 2px solid var(--cor-primaria); padding-bottom: 0.9rem; }
 .emp .marca { font-weight: 800; font-size: 1.1rem; letter-spacing: 0.04em; }
-.emp .dados { color: #3c5470; font-size: 0.82rem; margin-top: 0.25rem;
+.emp .dados { color: var(--cor-texto-suave); font-size: 0.82rem; margin-top: 0.25rem;
        line-height: 1.45; }
 .linhas { width: 100%; border-collapse: collapse; margin-top: 0.9rem; }
 .linhas th, .linhas td { text-align: left; padding: 0.45rem 0; font-size: 0.95rem;
-       border-bottom: 1px solid #e6eff5; vertical-align: top; }
-.linhas th { color: #3c5470; font-weight: 600; width: 8.5rem; }
+       border-bottom: 1px solid var(--cor-borda-leve); vertical-align: top; }
+.linhas th { color: var(--cor-texto-suave); font-weight: 600; width: 8.5rem; }
 .linhas .total td { font-size: 1.25rem; font-weight: 800; border-bottom: 0;
        padding-top: 0.7rem; }
 .chave { font-family: ui-monospace, monospace; font-size: 0.78rem;
-       overflow-wrap: anywhere; color: #3c5470; }
+       overflow-wrap: anywhere; color: var(--cor-texto-suave); }
 .recibo-aviso { background: #fff8e6; border: 1px solid #edd9a3; border-radius: 0.5rem;
        padding: 0.7rem 0.9rem; margin-top: 1rem; font-size: 0.9rem; }
 .recibo-aviso a { color: #7c1d12; font-weight: 700; white-space: nowrap; }
@@ -648,9 +653,9 @@ _RECIBO_STYLE = """
        letter-spacing: 0.03em; }
 .acoes { display: flex; gap: 0.6rem; margin: 1rem 0; }
 .acoes a { flex: 1; text-align: center; padding: 0.65rem 1rem; border-radius: 0.5rem;
-       text-decoration: none; font-weight: 600; border: 1px solid #a9cde2;
-       background: #fff; color: #041e52; }
-.acoes a.primaria { background: #041e52; color: #fff; border-color: #041e52; }
+       text-decoration: none; font-weight: 600; border: 1px solid var(--cor-borda);
+       background: #fff; color: var(--cor-primaria); }
+.acoes a.primaria { background: var(--cor-primaria); color: #fff; border-color: var(--cor-primaria); }
 @media print {
   body { background: #fff; }
   header, footer, .acoes, .card { display: none !important; }
@@ -686,7 +691,7 @@ def render_recibo(r: sqlite3.Row, tz: ZoneInfo, b: Branding,
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         "<meta name='robots' content='noindex'>"
         f"<title>Recibo — {html.escape(b.marca)}</title>"
-        f"<style>{_STYLE}{_RECIBO_STYLE}</style></head><body><main>"
+        f"<style>{b.tema.css()}{_STYLE}{_RECIBO_STYLE}</style></head><body><main>"
         "<div class='folha'>"
         f"{_aviso_ambiente(ambiente)}"
         "<div class='emp'>"
@@ -886,6 +891,9 @@ class _Handler(BaseHTTPRequestHandler):
             log.warning("Logo %s unavailable (%s); serving no image", path, exc)
             self._respond(404, b"", "image/webp")
             return
+        if path == _PACKAGED_LOGO:
+            # The placeholder wears the deployment's theme (tema.py).
+            body = tema_mod.pintar_logo(body, self.branding.tema)
         self._respond(200, body,
                       _LOGO_TYPES.get(path.suffix.lower(), "application/octet-stream"),
                       {"Cache-Control": "public, max-age=86400"})

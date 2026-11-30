@@ -99,7 +99,7 @@ def _nao_configurado() -> str:
     return """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <title>Cartaz — falta configurar</title>
 <style>body{font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;
-padding:0 1rem;line-height:1.5;color:#041E52}code{background:#eef4f8;
+padding:0 1rem;line-height:1.5;color:#1f2937}code{background:#eef4f8;
 padding:.1rem .3rem;border-radius:.2rem}</style></head><body>
 <h1>Cartaz indisponível</h1>
 <p>Este cartaz leva o cliente ao portal de notas desta lavanderia, e o endereço
@@ -143,31 +143,32 @@ def render(branding: Branding, formato: str = FORMATO_PADRAO,
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <title>Cartaz — Nota Fiscal</title>
 <style>
+  {branding.tema.css()}
   @font-face {{ font-family: Sora; src: url('/font') format('woff2');
                 font-weight: 400 800; font-display: swap; }}
   @page {{ size: {formato.upper()} portrait; margin: 0; }}
   * {{ box-sizing: border-box; margin: 0; }}
   html, body {{ width: {largura}mm; height: {altura}mm; }}
-  body {{ font-family: Sora, system-ui, sans-serif; color: #041E52;
+  body {{ font-family: Sora, system-ui, sans-serif; color: var(--cor-primaria);
          background: #fff; display: flex; flex-direction: column;
          align-items: center; padding: {mm(6)} {mm(10)}; text-align: center;
          justify-content: center; }}
   img.logo {{ width: {mm(70)}; margin-bottom: {mm(3.5)}; }}
-  .rule {{ width: {mm(40)}; height: {mm(1.3)}; background: #5FCEFF;
+  .rule {{ width: {mm(40)}; height: {mm(1.3)}; background: var(--cor-destaque);
           border-radius: {mm(0.7)}; }}
   h1 {{ font-size: {mm(10.5)}; line-height: 1.12; font-weight: 800;
        margin: {mm(4.5)} 0 {mm(2.5)}; letter-spacing: -0.3mm; }}
-  .sub {{ font-size: {mm(4.8)}; color: #3c5470; margin-bottom: {mm(4.5)}; }}
-  .qrbox {{ border: {mm(1.6)} solid #041E52; border-radius: {mm(4.5)};
+  .sub {{ font-size: {mm(4.8)}; color: var(--cor-texto-suave); margin-bottom: {mm(4.5)}; }}
+  .qrbox {{ border: {mm(1.6)} solid var(--cor-primaria); border-radius: {mm(4.5)};
            padding: {mm(4.5)}; margin-bottom: {mm(3.5)}; }}
   .qrbox svg {{ width: {mm(72)}; height: {mm(72)}; display: block; }}
-  .url {{ font-size: {mm(5)}; font-weight: 600; color: #1583b4;
+  .url {{ font-size: {mm(5)}; font-weight: 600; color: var(--cor-link);
          margin-bottom: {mm(5)}; overflow-wrap: anywhere; }}
-  .obs {{ font-size: {mm(4.5)}; background: #f0f7fb;
-         border: {mm(0.5)} solid #a9cde2; border-radius: {mm(2.8)};
+  .obs {{ font-size: {mm(4.5)}; background: var(--cor-fundo);
+         border: {mm(0.5)} solid var(--cor-borda); border-radius: {mm(2.8)};
          padding: {mm(3.5)} {mm(5.5)}; max-width: {mm(124)}; }}
   .obs strong {{ font-weight: 800; }}
-  .prazo {{ margin-top: {mm(3)}; border-left: {mm(1.4)} solid #2ba6da; }}
+  .prazo {{ margin-top: {mm(3)}; border-left: {mm(1.4)} solid var(--cor-destaque); }}
   /* The warning prints. Hiding it on paper was the first instinct and the
      wrong one: it would turn "operator ignores a red box" into "operator holds
      a clean poster with the wrong QR on it", which is the silent failure this

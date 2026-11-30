@@ -46,7 +46,10 @@ de qual execução da CI ele saiu.
 Depois de instalado, um assistente no console pede, nesta ordem: o
 certificado, os dados da empresa (consultados pelo CNPJ), as regras fiscais
 (importadas de uma nota que você já emitiu), o acesso ao VendPago, a série da
-DPS, o endereço do portal, o termo de responsabilidade e o login do painel.
+DPS, como o portal apresenta a empresa (nome, contato e, se quiser, as três
+cores da página), o termo de responsabilidade e o login do painel. O logotipo
+e as cores podem ser trocados depois; um tema é só isso, três cores e uma
+imagem, nunca um código que o programa execute.
 
 ## O que ele faz, e o que não faz
 

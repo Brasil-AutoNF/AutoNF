@@ -25,7 +25,7 @@ def empresa(**muda):
 
 
 def respostas(*, chave=CHAVE, aliquota=None, loja=1, filial=False,
-              termo=True, confirma=True, extra_serie=()):
+              termo=True, confirma=True, extra_serie=(), cores=None):
     return [
         "export-pw",                  # senha do certificado
         True,                         # os dados são da empresa
@@ -39,6 +39,7 @@ def respostas(*, chave=CHAVE, aliquota=None, loja=1, filial=False,
         filial,                       # outra filial do mesmo CNPJ?
         *extra_serie,
         None, None, None, None, None,  # portal: aceita as propostas
+        *([True, *cores] if cores else [None]),  # cores: padrão, ou estas
         termo,                        # aceita o termo
         None,                         # usuário: admin
         SENHA, SENHA,
@@ -248,3 +249,30 @@ def test_washfiscal_reads_the_installation_as_the_panel_would(raiz, arquivo_pfx,
     # and the cutover is Phase 2.
     assert not itens["aliquota"]["ok"]
     assert not itens["cutover"]["ok"]
+
+
+def test_colours_are_optional_and_default_to_nothing_stored(raiz, arquivo_pfx):
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    portal = json.loads((locais.pasta_dados() / "config-portal.json").read_text(
+        encoding="utf-8"))["campos"]
+    assert not {"cor_primaria", "cor_destaque", "cor_fundo"} & set(portal)
+
+
+def test_chosen_colours_reach_the_portal_and_a_bad_one_is_asked_again(
+        raiz, arquivo_pfx):
+    """The engine's own check refuses the light primária, the wizard asks
+    again, and the portal reads back exactly what was chosen."""
+    r = Roteiro(respostas(cores=("#eeeeee", "#041E52", "", "#f0f7fb")),
+                arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    assert "clara demais" in r.texto
+    assert "Amostra:" in r.texto
+    from washfiscal import tema
+    from washfiscal.config import Branding
+    cfg = instalacao.config_washfiscal()
+    b = Branding.from_env(cfg.cnpj, cfg.data_dir, cfg.ambiente)
+    assert (b.tema.primaria, b.tema.destaque, b.tema.fundo) == (
+        "#041e52", tema.PADRAO_DESTAQUE, "#f0f7fb")

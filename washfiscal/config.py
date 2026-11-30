@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .fiscal import receita as receita_mod
 from .fiscal.dps import TZ as _DPS_TZ
+from . import tema as tema_mod
 
 log = logging.getLogger(__name__)
 
@@ -372,6 +373,11 @@ class Branding:
     # warns at startup; it never refuses to start, because a wrong name on a
     # page must not stop invoices going out.
     unconfigured: bool = False
+    # The portal's colours (§4.7, `tema.py`): three validated hex values,
+    # never a stylesheet. Not part of `unconfigured` for the reason
+    # `portal_url` is not: a tenant who picked colours but no name still
+    # needs the warning.
+    tema: tema_mod.Tema = tema_mod.Tema()
 
     @property
     def cidade_curta(self) -> str:
@@ -459,6 +465,23 @@ class Branding:
         # rates a specific shop, so a packaged value would route one
         # laundromat's customers to another. Empty routes the client to the
         # balcão and hides the button (portal.py).
+        # A colour that fails its check falls back to the packaged one, alone,
+        # and says so. Refusing to start over a colour would take the portal
+        # down over its looks (the same call as `unconfigured` below); the
+        # panel and the installer refuse bad values before they are stored,
+        # so this only catches a hand-edited `.env`.
+        cores: dict[str, str] = {}
+        for campo, env in (("cor_primaria", "WASHFISCAL_COR_PRIMARIA"),
+                           ("cor_destaque", "WASHFISCAL_COR_DESTAQUE"),
+                           ("cor_fundo", "WASHFISCAL_COR_FUNDO")):
+            bruto = _valor(campo, env)
+            if not bruto:
+                continue
+            try:
+                cores[campo] = tema_mod.VALIDADORES[campo](bruto)
+            except tema_mod.CorInvalida as exc:
+                log.warning("Ignoring %s: %s Using the default colour.",
+                            env, exc)
         return cls(
             nome=nome,
             titulo=titulo_raw or nome,
@@ -472,6 +495,9 @@ class Branding:
             avaliacao_url=_valor("avaliacao_url", "WASHFISCAL_AVALIACAO_URL"),
             logo_path=Path(logo_raw) if logo_raw else _PACKAGED_LOGO,
             portal_url=_valor("portal_url", "WASHFISCAL_PORTAL_URL"),
+            tema=tema_mod.Tema.de(cores.get("cor_primaria", ""),
+                                  cores.get("cor_destaque", ""),
+                                  cores.get("cor_fundo", "")),
             unconfigured=(
                 not any(stored.get(n) for n in _BRANDING_MARKER_FIELDS)
                 and not any(os.environ.get(v, "").strip() for v in _BRANDING_VARS)

@@ -1507,6 +1507,35 @@ The portal serves the public internet. Its promises are load-bearing:
   they defaulted to the first shop's on every CNPJ; until 2026-11-29, on its
   own CNPJ only.
 
+  **The colours are a theme, and a theme is data, never code** (`tema.py`,
+  since 2026-11-30). A company sets three `#rrggbb` values: primária (text
+  and button), destaque (links, focus ring, card stripe) and fundo (the page),
+  as `WASHFISCAL_COR_PRIMARIA` / `_DESTAQUE` / `_FUNDO` or on the panel, with
+  the usual marker-beats-env precedence. Every other shade is derived from
+  them. The first deployment's palette was compiled into the stylesheets
+  until then, so every install wore its brand; the packaged palette is now a
+  neutral slate and blue, the placeholder logo is drawn in it and served
+  recoloured to the deployment's theme, and the box sets its own three values
+  in `.env` (`deploy/box/preparar-marca.sh`). Four rules:
+  - **No plugin, stylesheet, template or font file, ever.** The process
+    rendering the portal holds the A1 and transmits notas; anything a company
+    supplies to change a page's look must be inert. Values are parsed to
+    integers and re-printed as hex, so nothing typed reaches a stylesheet as
+    text.
+  - **Readability is checked per field, against fixed references** (primária
+    7:1 on white, destaque 2:1 on white, fundo luminance at least 0.7), so it
+    holds for any mix of sources: a panel primária over an env fundo still
+    reads at 4.5:1 everywhere. The link and secondary-text shades are derived
+    to meet 4.5:1, so a pale brand colour never becomes a pale link.
+  - **The warning colours are not the theme's.** The not-produção banner, the
+    "sem tomador" note and the contact box keep literal colours: a brand red
+    must not make "this nota has no fiscal value" look like decoration. The
+    DANFSe (NT 008's layout) and the admin panel are not themed either.
+  - **A bad colour costs the colour, not the portal.** The panel refuses it
+    before storing; one that still arrives (a hand-edited `.env`) is logged
+    and replaced by its default, alone. Colours do not count toward
+    `unconfigured`, for the reason `portal_url` does not.
+
   With no branding set at all, on any CNPJ, `portal-serve` logs a warning
   and starts anyway. Starting with the wrong name on a page is
   embarrassing; refusing to start takes the portal down over its wording, and
@@ -2754,7 +2783,8 @@ HAOS box in the laundromat  (reached over SSH on a private network)
           reconnect loop after a few hours. Do not remove the flag.
     config:  /share/washfiscal/.env   (kept across redeploys)
              /share/washfiscal/logo.webp (WASHFISCAL_LOGO_PATH; the packaged
-             logo is generic since 2026-11-29, deploy/box/ keeps a copy)
+             logo is generic since 2026-11-29, deploy/box/ keeps a copy;
+             the palette is WASHFISCAL_COR_* in .env since 2026-11-30)
     state:   /data/washfiscal.db, /data/dps/{ambiente}/, /data/nfse/, /data/danfse/
     logs:    /data/logs/{daemon,webhook,portal,cli}.log  (rotated, capped)
 ```

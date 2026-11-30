@@ -202,6 +202,23 @@ def _telefone(o_que: str) -> Callable[[str, str], str]:
     return validar
 
 
+def _cor(nome: str) -> Callable[[str, str], str]:
+    """One of the portal's three colours (`tema.py`), or empty for the
+    default. The check is the same one `Branding.from_env` runs, so the panel
+    cannot store a colour the portal would then ignore."""
+    from . import tema
+
+    def validar(valor: str, ambiente: str) -> str:
+        txt = valor.strip()
+        if not txt:
+            return ""
+        try:
+            return tema.VALIDADORES[nome](txt)
+        except tema.CorInvalida as exc:
+            raise PerfilInvalido(str(exc)) from None
+    return validar
+
+
 def _url(o_que: str) -> Callable[[str, str], str]:
     def validar(valor: str, ambiente: str) -> str:
         txt = valor.strip()
@@ -460,6 +477,31 @@ CAMPOS_PORTAL: tuple[Campo, ...] = (
         ajuda="O endereço que o cliente acessa — usado só para gerar o cartaz "
               "com QR code. Em branco, o cartaz não é gerado.",
         validar=_host("O endereço do portal"),
+    ),
+    # The portal's colours (§4.7). Data, never a stylesheet: see `tema.py`
+    # for why a theme is three checked hex values and nothing more.
+    Campo(
+        nome="cor_primaria",
+        env="WASHFISCAL_COR_PRIMARIA",
+        rotulo="Cor principal (texto e botão)",
+        ajuda="Opcional, no formato #rrggbb. Precisa ser escura, para o "
+              "texto ser lido. Em branco usa o cinza-escuro padrão.",
+        validar=_cor("cor_primaria"),
+    ),
+    Campo(
+        nome="cor_destaque",
+        env="WASHFISCAL_COR_DESTAQUE",
+        rotulo="Cor de destaque (links e detalhes)",
+        ajuda="Opcional, no formato #rrggbb. Em branco usa o azul padrão.",
+        validar=_cor("cor_destaque"),
+    ),
+    Campo(
+        nome="cor_fundo",
+        env="WASHFISCAL_COR_FUNDO",
+        rotulo="Cor de fundo da página",
+        ajuda="Opcional, no formato #rrggbb. Precisa ser clara. Em branco "
+              "usa o cinza-claro padrão.",
+        validar=_cor("cor_fundo"),
     ),
 )
 

@@ -135,6 +135,26 @@ def _so_texto(fragmento_html: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", t).strip()
 
 
+def _amostra(t) -> str:
+    """The theme as a line of coloured text, for a console that speaks VT
+    sequences (Windows 10 and later): the button, a link, and text on the
+    page. The real preview is the portal itself once installed."""
+    from washfiscal import tema
+
+    def fundo(h: str) -> str:
+        r, g, b = tema.ler(h)
+        return f"\033[48;2;{r};{g};{b}m"
+
+    def frente(h: str) -> str:
+        r, g, b = tema.ler(h)
+        return f"\033[38;2;{r};{g};{b}m"
+    c = t.cores()
+    return (f"{fundo(c['--cor-primaria'])}{frente('#ffffff')} Consultar {NORMAL} "
+            f"{fundo('#ffffff')}{frente(c['--cor-link'])} Ver nota fiscal {NORMAL} "
+            f"{fundo(c['--cor-fundo'])}{frente(c['--cor-primaria'])} texto da "
+            f"página {NORMAL}")
+
+
 def _brl(cents: int) -> str:
     inteiro, c = divmod(abs(cents), 100)
     return f"R$ {inteiro:,}".replace(",", ".") + f",{c:02d}"
@@ -527,7 +547,38 @@ class Assistente:
                     break
                 except perfil.PerfilInvalido as exc:
                     self.c.mostrar(f"  {exc}")
+        valores.update(self._cores())
         self.p.portal = valores
+
+    def _cores(self) -> dict[str, str]:
+        """The portal's three colours, optional (engine CONTRACT §4.7).
+
+        Asked behind one yes/no so the common answer costs a single Enter. A
+        colour the engine would refuse is refused here, with the engine's own
+        message, and asked again; each can be changed later on the panel.
+        """
+        from washfiscal import perfil, tema
+        if not self.c.confirmar(
+                "  Quer escolher as cores da página do cliente? (Sem escolher, "
+                "ela usa cinza e azul. Dá para mudar depois no painel.)",
+                False):
+            return {}
+        self.c.mostrar("  Cores no formato #rrggbb, como #1f2937. Enter mantém "
+                       "a cor padrão.")
+        cores: dict[str, str] = {}
+        for nome in ("cor_primaria", "cor_destaque", "cor_fundo"):
+            campo = perfil.PORTAL.por_nome[nome]
+            while True:
+                v = self.c.perguntar(f"  {campo.rotulo}", "")
+                try:
+                    cores[nome] = perfil.PORTAL.validar(nome, v, "homologacao")
+                    break
+                except perfil.PerfilInvalido as exc:
+                    self.c.mostrar(f"  {exc}")
+        t = tema.Tema.de(cores["cor_primaria"], cores["cor_destaque"],
+                         cores["cor_fundo"])
+        self.c.mostrar("  Amostra: " + _amostra(t))
+        return cores
 
     def termo(self) -> None:
         from washfiscal.admin import termo as termo_mod
