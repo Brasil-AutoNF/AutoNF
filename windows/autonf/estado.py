@@ -37,7 +37,10 @@ VELHO_APOS_S = 180
 
 
 def resumir(estado: dict, sonda: dict | None, erro: str | None = None,
-            agora: datetime | None = None) -> dict:
+            agora: datetime | None = None,
+            avisos: list[str] | None = None) -> dict:
+    """`avisos` are the service's own yellow lines (a night the PC was off),
+    shown after anything `avaliar` raised."""
     agora = agora or datetime.now().astimezone()
     base = {"atualizado_em": agora.isoformat(timespec="seconds"),
             "ambiente": (sonda or {}).get("ambiente")}
@@ -49,9 +52,10 @@ def resumir(estado: dict, sonda: dict | None, erro: str | None = None,
     vermelhas = sorted(k for k in alertadas if k in CONDICOES_VERMELHAS)
     detalhes = [alertadas[k] for k in sorted(alertadas,
                                              key=lambda k: (k not in vermelhas, k))]
+    detalhes += list(avisos or [])
     if vermelhas:
         cor, linha = VERMELHO, alertadas[vermelhas[0]]
-    elif alertadas:
+    elif detalhes:
         cor, linha = AMARELO, detalhes[0]
     else:
         cor = VERDE
@@ -62,6 +66,50 @@ def resumir(estado: dict, sonda: dict | None, erro: str | None = None,
     if base["ambiente"] and base["ambiente"] != "producao":
         linha = f"[homologação, nenhuma nota real] {linha}"
     return {**base, "cor": cor, "linha": linha[:200], "detalhes": detalhes[:10]}
+
+
+# --- a night the service did not see ------------------------------------------
+
+def arquivo_parada() -> Path:
+    return locais.pasta_estado() / "parada.json"
+
+
+def registrar_parada(agora: datetime, ultimo_sinal: float | None) -> dict | None:
+    """Called once when the service starts. `ultimo_sinal` is when the
+    previous run last wrote the tray file. A gap that crossed midnight lost
+    the recharges of every day it touched: the ERP shows recharges for today
+    only (engine CONTRACT §6), so the daemon can never read them again."""
+    if ultimo_sinal is None:
+        return None
+    desde = datetime.fromtimestamp(ultimo_sinal, agora.tzinfo)
+    if desde.date() >= agora.date():
+        return None
+    parada = {"desde": desde.isoformat(timespec="minutes"),
+              "ate": agora.isoformat(timespec="minutes"),
+              "dia": agora.date().isoformat()}
+    arquivo_parada().parent.mkdir(parents=True, exist_ok=True)
+    acl.gravar_herdando(arquivo_parada(),
+                        json.dumps(parada).encode("utf-8"))
+    return parada
+
+
+def aviso_parada(agora: datetime, dias_recuperados: int) -> str | None:
+    """The line for the rest of the day the service came back on."""
+    try:
+        p = json.loads(arquivo_parada().read_text(encoding="utf-8"))
+        desde = datetime.fromisoformat(p["desde"])
+        ate = datetime.fromisoformat(p["ate"])
+    except (OSError, ValueError, KeyError):
+        return None
+    if p.get("dia") != agora.date().isoformat():
+        return None
+    # Short: the tray tooltip holds 127 characters, homologação's prefix
+    # included.
+    texto = (f"Parado de {desde:%d/%m %H:%M} a {ate:%d/%m %H:%M}: recargas "
+             "desse período sem nota, emita à mão")
+    if (ate.date() - desde.date()).days >= dias_recuperados:
+        texto += f"; lavagens de mais de {dias_recuperados} dias também"
+    return texto
 
 
 def gravar(resumo: dict, caminho: Path | None = None) -> None:

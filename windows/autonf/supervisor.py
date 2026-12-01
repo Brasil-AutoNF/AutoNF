@@ -13,6 +13,12 @@ usable A1 is on disk (an unusable one is a fast crash loop otherwise, since
   a customer-facing portal is published only through a tunnel he sets up
   himself (spec §7, Phase 2).
 - **No cloudflared.** Phase 2.
+- **The panel runs only while someone is looking at it.** `audit-serve` is
+  started when the window asks (`locais.arquivo_pedido_painel`, touched on open
+  and every minute while open) and stopped `PAINEL_OCIOSO_APOS` after the last
+  touch. On a PC that also runs a browser, a shop's till and the operator's
+  e-mail, a server nobody is reading is memory taken for nothing. The daemon
+  and the customer portal stay up: one emits, the other answers customers.
 
 Emission does not depend on anyone being logged in: this runs as a Windows
 service, and the tray and the window are only views of it.
@@ -40,6 +46,7 @@ ESTAVEL_APOS = 600.0
 ESPERA_CERTIFICADO = 30.0
 INTERVALO_ESTADO = 60.0
 GRACA_PARADA = 20.0
+PAINEL_OCIOSO_APOS = 20 * 60.0
 
 
 def comando_autonf() -> list[str]:
@@ -54,6 +61,7 @@ class Filho:
     nome: str                       # the name `vigia` counts it under
     argv: list[str]
     precisa_certificado: bool = False
+    sob_demanda: bool = False       # runs only while `pedido_recente` says so
     proc: subprocess.Popen | None = None
     iniciado_em: float = 0.0
     proximo_inicio: float = 0.0
@@ -68,8 +76,19 @@ def filhos_padrao() -> list[Filho]:
         Filho("portal-serve", base + ["portal-serve", "--host", "127.0.0.1",
                                      "--port", str(locais.PORTA_PORTAL)]),
         Filho("audit-serve", base + ["audit-serve", "--host", "127.0.0.1",
-                                    "--port", str(locais.PORTA_PAINEL)]),
+                                    "--port", str(locais.PORTA_PAINEL)],
+              sob_demanda=True),
     ]
+
+
+def painel_pedido_recente(ocioso_apos: float = PAINEL_OCIOSO_APOS) -> bool:
+    """Did the window ask for the panel recently? Wall-clock, because the
+    request is a file's modification time."""
+    try:
+        idade = time.time() - locais.arquivo_pedido_painel().stat().st_mtime
+    except OSError:
+        return False
+    return idade < ocioso_apos
 
 
 def certificado_utilizavel(env: dict[str, str]) -> bool:
@@ -90,14 +109,44 @@ class Supervisor:
     popen: callable = subprocess.Popen
     relogio: callable = time.monotonic
     cert_ok: callable = certificado_utilizavel
+    pedido: callable = painel_pedido_recente
     _estado_vigia: dict | None = None
     _proximo_estado: float = 0.0
+    _parada_verificada: bool = False
+
+    def verificar_parada(self, agora: datetime) -> None:
+        """Once per start, before the tray file is first rewritten: its age
+        is when the previous run stopped."""
+        if self._parada_verificada:
+            return
+        self._parada_verificada = True
+        try:
+            ultimo = locais.arquivo_bandeja().stat().st_mtime
+        except OSError:
+            ultimo = None           # a first start, not a night off
+        parada = estado_mod.registrar_parada(agora, ultimo)
+        if parada:
+            log.warning("serviço ficou parado de %s a %s; recargas desse "
+                        "período não podem ser lidas", parada["desde"],
+                        parada["ate"])
 
     def passo(self) -> None:
         """One pass: (re)start whatever is down and due."""
         agora = self.relogio()
         env = None
+        pedido = None
         for f in self.filhos:
+            if f.sob_demanda:
+                pedido = self.pedido() if pedido is None else pedido
+                if not pedido:
+                    if f.proc is not None and f.proc.poll() is None:
+                        log.info("[%s] ninguém olhando há %.0f min; parado",
+                                 f.nome, PAINEL_OCIOSO_APOS / 60)
+                        self._encerrar(f)
+                    f.proc = None
+                    f.espera = BACKOFF_INICIAL
+                    f.proximo_inicio = 0.0
+                    continue
             if f.proc is not None:
                 codigo = f.proc.poll()
                 if codigo is None:
@@ -131,10 +180,15 @@ class Supervisor:
             log.info("[%s] iniciado (pid %s)", f.nome, f.proc.pid)
 
     def vivos(self) -> dict[str, int]:
-        """The process counts `vigia` would read off /proc on the box."""
-        contagem = {"daemon": 0, "portal-serve": 0, "audit-serve": 0,
-                    "cloudflared": 0}
+        """The process counts `vigia` would read off /proc on the box.
+
+        An on-demand child is left out: `avaliar` alerts on any process it has
+        seen and then misses, and the panel stopping when the window closes
+        is the design, not an outage."""
+        contagem = {"daemon": 0, "portal-serve": 0, "cloudflared": 0}
         for f in self.filhos:
+            if f.sob_demanda:
+                continue
             if f.proc is not None and f.proc.poll() is None:
                 contagem[f.nome] = contagem.get(f.nome, 0) + 1
         return contagem
@@ -143,6 +197,9 @@ class Supervisor:
         """Probe, judge with the monitor's own rules, write the tray file."""
         from washfiscal.vigia import avaliar, sonda
         agora = datetime.now().astimezone()
+        self.verificar_parada(agora)
+        aviso = estado_mod.aviso_parada(agora, instalacao.DIAS_RECUPERACAO)
+        avisos = [aviso] if aviso else []
         estado = self._estado_vigia or avaliar.estado_inicial()
         try:
             cfg = cfg_fn()
@@ -152,7 +209,8 @@ class Supervisor:
             leitura = {"ok": True, "host": {"estado": "running"}, "sonda": doc}
             estado, _ = avaliar.avaliar(estado, leitura, agora)
             self._estado_vigia = estado
-            resumo = estado_mod.resumir(estado, doc, agora=agora)
+            resumo = estado_mod.resumir(estado, doc, agora=agora,
+                                        avisos=avisos)
         except Exception as exc:
             log.warning("estado: %s", exc)
             resumo = estado_mod.resumir(
@@ -190,6 +248,14 @@ class Supervisor:
             except subprocess.TimeoutExpired:
                 f.proc.kill()
             f.proc = None
+
+    @staticmethod
+    def _encerrar(f: Filho) -> None:
+        f.proc.terminate()
+        try:
+            f.proc.wait(timeout=GRACA_PARADA)
+        except subprocess.TimeoutExpired:
+            f.proc.kill()
 
 
 def _sem_janela() -> dict:

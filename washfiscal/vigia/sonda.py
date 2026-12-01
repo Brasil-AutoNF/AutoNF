@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..config import Config, aliquota_estado
-from ..core import db, ledger, saldo, solicitacoes
+from ..core import db, ledger, retomada, saldo, solicitacoes
 from ..fiscal import danfse
 from ..fiscal.certificate import expira_no_arquivo
 from .. import logs
@@ -106,6 +106,13 @@ def dinheiro(conn: sqlite3.Connection, cfg: Config) -> dict:
     lavagens = ledger.pending_emission(conn, since=since)
     recargas = ledger.pending_recharge_invoices(conn, since=since)
     nao = ledger.undeclared(conn, amb)
+    # §4.2d: rows held for the operator are not a backlog the emitter is
+    # failing to clear; they wait on a person. Split with the emitter's own
+    # predicate, so the two counts cannot disagree with what it does.
+    retida = retomada.filtro(conn, cfg)
+    retidas = [r for r in lavagens + recargas if retida(r)]
+    lavagens = [r for r in lavagens if not retida(r)]
+    recargas = [r for r in recargas if not retida(r)]
 
     notas = {}
     for r in conn.execute(
@@ -164,6 +171,7 @@ def dinheiro(conn: sqlite3.Connection, cfg: Config) -> dict:
     return {
         "backlog_lavagens": _fila(conn, lavagens),
         "backlog_recargas": _fila(conn, recargas),
+        "retidas": _fila(conn, retidas),
         "nao_declarado": {
             "n": len(nao), "cents": sum(r["amount_cents"] for r in nao),
             "notas": [{"n_dps": r["n_dps"], "status": r["status"],

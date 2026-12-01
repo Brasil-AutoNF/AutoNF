@@ -56,7 +56,20 @@ CHAVES = (
 # leave the configuration pointing at the old place.
 CALCULADAS = ("WASHFISCAL_DATA_DIR", "WASHFISCAL_PFX_PATH",
               "WASHFISCAL_LOG_DIR", "WASHFISCAL_PFX_PASSWORD",
-              "WASHFISCAL_LOGO_PATH")
+              "WASHFISCAL_LOGO_PATH", "WASHFISCAL_POLL_DAYS_INICIO",
+              "WASHFISCAL_RETER_APOS_PARADA_MIN", "WASHFISCAL_RETER_VIRADA_MES")
+
+# A PC is switched off at night and over weekends, which the box never is.
+# The daemon's first poll after a start reaches this far back for washes
+# (the engine's WASHFISCAL_POLL_DAYS_INICIO); recharges cannot be caught up
+# at all, which `supervisor.verificar_parada` tells the operator.
+DIAS_RECUPERACAO = 7
+
+# Engine CONTRACT §4.2d, operator's decision 2026-11-30: after the PC was off
+# for this long, every sale from before it came back waits for the operator
+# on the panel ("Vendas retidas"): they may have issued some by hand. And a
+# sale from another month is never emitted by the system at all.
+RETER_APOS_PARADA_MIN = 30
 
 LOGO_MAXIMO = 2 * 1024 * 1024
 
@@ -184,6 +197,9 @@ def ambiente_processo(base: dict[str, str] | None = None) -> dict[str, str]:
         "TEMP": str(tmp),
         "TMP": str(tmp),
         "PYTHONIOENCODING": "utf-8",
+        "WASHFISCAL_POLL_DAYS_INICIO": str(DIAS_RECUPERACAO),
+        "WASHFISCAL_RETER_APOS_PARADA_MIN": str(RETER_APOS_PARADA_MIN),
+        "WASHFISCAL_RETER_VIRADA_MES": "1",
     })
     logo = locais.logo_da_empresa()
     if logo is not None:

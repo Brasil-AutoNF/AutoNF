@@ -639,6 +639,22 @@ class Config:
     # which also answers for homologação.
     leiaute_nt009_desde: _datetime | None = None
 
+    # Days the FIRST wash poll after the daemon starts reaches back
+    # (WASHFISCAL_POLL_DAYS_INICIO); every later poll uses `poll_days`. A PC
+    # that is switched off at night catches up a weekend once at startup
+    # instead of polling a week of reports every 30 s. Unset = `poll_days`,
+    # so the box behaves as before. Recharges cannot be caught up this way:
+    # their feed is today-only (§4.6c).
+    poll_days_inicio: int = 0
+
+    # §4.2d (core/retomada.py). Minutes without a daemon heartbeat after which
+    # a start holds every earlier sale until the operator decides on the
+    # panel (WASHFISCAL_RETER_APOS_PARADA_MIN; 0 = off), and whether a sale
+    # from another month is never emitted by the system
+    # (WASHFISCAL_RETER_VIRADA_MES). Both off by default: the box runs 24/7.
+    reter_apos_parada_min: int = 0
+    reter_virada_mes: bool = False
+
     # Machine role (CONTRACT §4.1 — exactly one daemon writes). 'production'
     # (the default, so the HA box needs nothing) may emit; 'standby' (the dev
     # machine's .env) refuses daemon/webhook/portal/emission commands unless a
@@ -843,6 +859,11 @@ class Config:
                 os.environ.get("WASHFISCAL_DANFSE_CACHE_MB", "64")),
             emit_since=emit_since,
             leiaute_nt009_desde=leiaute_nt009_desde,
+            poll_days_inicio=int(os.environ.get(
+                "WASHFISCAL_POLL_DAYS_INICIO", "0") or 0),
+            reter_apos_parada_min=int(os.environ.get(
+                "WASHFISCAL_RETER_APOS_PARADA_MIN", "0") or 0),
+            reter_virada_mes=_bool("WASHFISCAL_RETER_VIRADA_MES", False),
             role=role,
             production_host=os.environ.get("WASHFISCAL_PRODUCTION_HOST") or None,
         )

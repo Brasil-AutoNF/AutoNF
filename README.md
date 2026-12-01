@@ -17,7 +17,15 @@ senhas, aos clientes ou ao dinheiro.
 
 ## Requisitos
 
-- Windows 10 ou 11, 64 bits, ligado durante o horário de funcionamento.
+- Windows 10 ou 11, 64 bits, **ligado até o fim de cada dia**. A VendPago só
+  mostra as recargas de carteira do dia corrente: as feitas com o computador
+  desligado ficam sem nota e precisam ser emitidas à mão (o ícone do AutoNF
+  avisa quando isso aconteceu). As lavagens dos últimos 7 dias são
+  recuperadas quando o computador volta, mas **nada do período em que ele
+  ficou desligado vira nota sem você confirmar** no painel (Vendas retidas):
+  você marca o que já emitiu à mão e o sistema emite o resto. Uma venda de
+  outro mês nunca é emitida pelo sistema, porque a nota sairia com a
+  competência errada: ela aparece na mesma página para você emitir à mão.
 - **Certificado digital A1** (arquivo `.pfx`) da empresa. Um A3 (cartão ou
   token) não funciona: a chave dele não pode ser copiada para o programa.
 - Empresa optante pelo **Simples Nacional**, num município que emite pelo
@@ -29,8 +37,10 @@ senhas, aos clientes ou ao dinheiro.
 
 ## Instalação
 
-No PowerShell (ele pede permissão de administrador uma vez, na hora de
-instalar):
+Baixe `AutoNF-<versão>-instalador.exe` da página
+[Releases](https://github.com/Brasil-AutoNF/AutoNF/releases) e dê dois cliques. Ou, no
+PowerShell, deixe um script baixar e conferir o arquivo por você (ele pede
+permissão de administrador uma vez, na hora de instalar):
 
 ```powershell
 irm https://github.com/Brasil-AutoNF/AutoNF/releases/latest/download/install.ps1 | iex
@@ -43,7 +53,8 @@ arquivo `.sha256`, e cada arquivo tem um atestado de origem do GitHub
 (`gh attestation verify <arquivo> --repo Brasil-AutoNF/AutoNF`) que prova de qual commit e
 de qual execução da CI ele saiu.
 
-Depois de instalado, um assistente no console pede, nesta ordem: o
+Depois de instalado, o assistente de instalação abre numa janela e pede,
+nesta ordem: o
 certificado, os dados da empresa (consultados pelo CNPJ), as regras fiscais
 (importadas de uma nota que você já emitiu), o acesso ao VendPago, a série da
 DPS, como o portal apresenta a empresa (nome, contato e, se quiser, as três
@@ -52,7 +63,11 @@ painel. As cores mudam depois no painel. Para trocar o logotipo, copie a
 imagem (PNG, JPG ou WEBP, até 2 MB) para `C:\ProgramData\AutoNF\config\`
 com o nome `logo.png`, `logo.jpg` ou `logo.webp` e reinicie o serviço AutoNF.
 Um tema é só isso, três cores e uma imagem, nunca um código que o programa
-execute.
+execute. (O mesmo assistente roda no console com `autonf.exe assistente`.)
+
+O painel de auditoria só fica no ar enquanto a janela do AutoNF está aberta,
+e para sozinho 20 minutos depois que ela é fechada: no resto do tempo, o
+programa ocupa só a memória do serviço que emite e da página do cliente.
 
 ## O que ele faz, e o que não faz
 

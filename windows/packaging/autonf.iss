@@ -50,16 +50,19 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 
 [Icons]
 Name: "{group}\AutoNF"; Filename: "{app}\autonf-janela.exe"; Parameters: "janela"
-Name: "{group}\Assistente de instalação"; Filename: "{app}\autonf.exe"; Parameters: "assistente"
+Name: "{group}\Assistente de instalação"; Filename: "{app}\autonf-configurar.exe"; Parameters: "configurar"
 Name: "{group}\Diagnóstico para suporte"; Filename: "{sys}\cmd.exe"; Parameters: "/k ""{app}\autonf.exe"" diagnostico"
 Name: "{commonstartup}\AutoNF"; Filename: "{app}\autonf-janela.exe"; Parameters: "bandeja"
 
 [Run]
-; The wizard, in its own console window, elevated like the installer. Skipped
-; in a silent install (CI), which configures the installation itself.
-Filename: "{app}\autonf.exe"; Parameters: "assistente"; Description: "Configurar o AutoNF agora"; Flags: postinstall waituntilterminated; Check: not WizardSilent
-; An upgrade restarts a service the wizard created earlier.
-Filename: "{sys}\sc.exe"; Parameters: "start AutoNF"; Flags: runhidden; Check: ServicoExiste
+; The wizard, in its own window, elevated like the installer. Skipped in a
+; silent install (CI), which configures the installation itself, and on an
+; upgrade, which has nothing to configure.
+Filename: "{app}\autonf-configurar.exe"; Parameters: "configurar"; Description: "Configurar o AutoNF agora"; Flags: postinstall waituntilterminated; Check: (not WizardSilent) and (not ServicoExiste)
+; An upgrade re-registers a service the wizard created earlier: it points
+; the service at autonf-servico.exe (0.1.3), re-applies the folder ACLs
+; (0.1.3 added `pedidos`), and starts it.
+Filename: "{app}\autonf.exe"; Parameters: "instalar-servico"; Flags: runhidden waituntilterminated; Check: ServicoExiste
 Filename: "{app}\autonf-janela.exe"; Parameters: "bandeja"; Flags: postinstall nowait runasoriginaluser skipifsilent
 
 [UninstallRun]

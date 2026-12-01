@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -1052,3 +1052,76 @@ def test_reabrir_is_refused_on_a_standby_machine(tmp_path):
     cfg = replace(make_cfg(tmp_path, ambiente="producao"), role="standby")
     with pytest.raises(SystemExit):
         role.require_allowed(cfg, "reabrir")
+
+
+# --- the first poll after a start reaches further back (Windows PC off at night)
+
+class _DiasVistos:
+    def __init__(self, falhar_em: str | None = None):
+        self.dias: list[str] = []
+        self.falhar_em = falhar_em
+
+    def ensure_authenticated(self):
+        pass
+
+    def fetch_day(self, portal, day):
+        self.dias.append(day)
+        if day == self.falhar_em:
+            self.falhar_em = None
+            raise TimeoutError("read operation timed out")
+        return []
+
+
+def _runner_de_leitura(conn, cfg, vendpago):
+    r = _phase_runner(conn, cfg=cfg)
+    r.vendpago = vendpago
+    r._adopt_backlog = False
+    r._primeira_leitura_feita = False
+    return r
+
+
+def test_the_first_poll_after_a_start_reaches_poll_days_inicio(conn, tmp_path):
+    from dataclasses import replace
+    cfg = replace(make_cfg(tmp_path), portals=("vendtef",), poll_days_inicio=7)
+    vp = _DiasVistos()
+    r = _runner_de_leitura(conn, cfg, vp)
+    r.ingest_cycle()
+    assert len(vp.dias) == 7
+    vp.dias.clear()
+    r.ingest_cycle()
+    assert len(vp.dias) == 2          # then back to poll_days
+
+
+def test_a_failed_first_poll_keeps_the_long_look_for_the_next_cycle(conn, tmp_path):
+    from dataclasses import replace
+    cfg = replace(make_cfg(tmp_path), portals=("vendtef",), poll_days_inicio=7)
+    hoje = datetime.now().date()
+    vp = _DiasVistos(falhar_em=(hoje - timedelta(days=3)).isoformat())
+    r = _runner_de_leitura(conn, cfg, vp)
+    with pytest.raises(TimeoutError):
+        r.ingest_cycle()
+    vp.dias.clear()
+    r.ingest_cycle()
+    assert len(vp.dias) == 7
+
+
+def test_unset_poll_days_inicio_changes_nothing(conn, tmp_path):
+    from dataclasses import replace
+    cfg = replace(make_cfg(tmp_path), portals=("vendtef",))
+    assert cfg.poll_days_inicio == 0
+    vp = _DiasVistos()
+    _runner_de_leitura(conn, cfg, vp).ingest_cycle()
+    assert len(vp.dias) == 2
+
+
+def test_an_explicit_day_never_counts_as_the_first_look(conn, tmp_path):
+    """`washfiscal ingest --date` polls one day; the daemon's long look must
+    still happen on its own first cycle."""
+    from dataclasses import replace
+    cfg = replace(make_cfg(tmp_path), portals=("vendtef",), poll_days_inicio=7)
+    vp = _DiasVistos()
+    r = _runner_de_leitura(conn, cfg, vp)
+    r.ingest_cycle(["2026-11-01"])
+    vp.dias.clear()
+    r.ingest_cycle()
+    assert len(vp.dias) == 7

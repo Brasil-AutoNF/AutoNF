@@ -44,7 +44,7 @@ class Relogio:
         return self.t
 
 
-def montar(cert=True):
+def montar(cert=True, painel=True):
     iniciados: list[Proc] = []
 
     def popen(argv, **kw):
@@ -55,7 +55,8 @@ def montar(cert=True):
     sup = supervisor.Supervisor(
         ambiente=lambda: {"WASHFISCAL_PFX_PATH": "x",
                           "WASHFISCAL_PFX_PASSWORD": "y"},
-        popen=popen, relogio=rel, cert_ok=lambda env: cert)
+        popen=popen, relogio=rel, cert_ok=lambda env: cert,
+        pedido=lambda: painel["quer"] if isinstance(painel, dict) else painel)
     return sup, iniciados, rel
 
 
@@ -66,8 +67,56 @@ def test_it_starts_the_three_processes_on_loopback():
     assert nomes == ["daemon", "portal-serve", "audit-serve"]
     for p in iniciados[1:]:
         assert p.argv[p.argv.index("--host") + 1] == "127.0.0.1"
-    assert sup.vivos() == {"daemon": 1, "portal-serve": 1, "audit-serve": 1,
-                           "cloudflared": 0}
+    # The panel runs on demand, so the monitor never counts it: its stopping
+    # when the window closes must not read as a process gone missing.
+    assert sup.vivos() == {"daemon": 1, "portal-serve": 1, "cloudflared": 0}
+
+
+def test_the_panel_starts_only_when_asked_and_stops_when_nobody_looks():
+    quer = {"quer": False}
+    sup, iniciados, rel = montar(painel=quer)
+    sup.passo()
+    nomes = [p.argv[p.argv.index("wf") + 1] for p in iniciados]
+    assert nomes == ["daemon", "portal-serve"]
+    quer["quer"] = True
+    sup.passo()
+    painel = iniciados[-1]
+    assert painel.argv[painel.argv.index("wf") + 1] == "audit-serve"
+    sup.passo()
+    assert len(iniciados) == 3                # running, not started twice
+    quer["quer"] = False
+    sup.passo()
+    assert painel.terminado
+    assert sup.filhos[2].proc is None
+    rel.t += 1
+    sup.passo()
+    assert len(iniciados) == 3                # a stop is not a crash to restart
+
+
+def test_an_idle_stop_carries_no_backoff_into_the_next_open():
+    quer = {"quer": True}
+    sup, iniciados, rel = montar(painel=quer)
+    sup.passo()
+    iniciados[-1].codigo = 1                  # a crash grows the backoff
+    sup.passo()
+    quer["quer"] = False
+    sup.passo()
+    quer["quer"] = True
+    sup.passo()                               # opened again: starts at once
+    assert iniciados[-1].argv[iniciados[-1].argv.index("wf") + 1] == "audit-serve"
+    assert len(iniciados) == 4
+
+
+def test_the_request_is_a_recent_touch(tmp_path, monkeypatch):
+    f = tmp_path / "pedidos" / "painel"
+    monkeypatch.setattr(locais, "arquivo_pedido_painel", lambda: f)
+    assert not supervisor.painel_pedido_recente()
+    f.parent.mkdir()
+    f.touch()
+    assert supervisor.painel_pedido_recente()
+    velho = time.time() - supervisor.PAINEL_OCIOSO_APOS - 1
+    os.utime(f, (velho, velho))
+    assert not supervisor.painel_pedido_recente()
 
 
 def test_children_carry_the_mark_that_lets_wf_start_a_daemon():
@@ -234,3 +283,74 @@ def test_a_probe_that_fails_still_writes_a_file(monkeypatch):
     r = sup.atualizar_estado(cfg_fn=quebra)
     assert r["cor"] == estado.AMARELO
     assert "Iniciando" in r["linha"]
+
+
+# --- a night the PC was off -------------------------------------------------
+
+from datetime import timedelta, timezone  # noqa: E402
+
+BRT = timezone(timedelta(hours=-3))
+
+
+def test_a_stop_across_midnight_warns_for_the_rest_of_that_day():
+    ontem_18h = datetime(2026, 11, 30, 18, 2, tzinfo=BRT)
+    hoje_8h = datetime(2026, 12, 1, 8, 15, tzinfo=BRT)
+    assert estado.registrar_parada(hoje_8h, ontem_18h.timestamp())
+    aviso = estado.aviso_parada(hoje_8h + timedelta(hours=3), 7)
+    assert aviso.startswith("Parado de 30/11 18:02 a 01/12 08:15")
+    assert "recargas" in aviso and "lavagens" not in aviso
+    r = estado.resumir({"condicoes": {}}, SONDA, avisos=[aviso])
+    assert r["cor"] == estado.AMARELO and r["linha"] == aviso
+    # The next day it is history, not a warning.
+    assert estado.aviso_parada(hoje_8h + timedelta(days=1), 7) is None
+
+
+def test_the_warning_fits_the_tray_tooltip_in_homologacao():
+    desde = datetime(2026, 11, 20, 18, 2, tzinfo=BRT)
+    ate = datetime(2026, 12, 1, 8, 15, tzinfo=BRT)
+    estado.registrar_parada(ate, desde.timestamp())
+    aviso = estado.aviso_parada(ate, 7)
+    assert "lavagens de mais de 7 dias" in aviso
+    r = estado.resumir({"condicoes": {}}, {**SONDA, "ambiente": "homologacao"},
+                       avisos=[aviso])
+    from autonf import bandeja
+    assert len(bandeja.dica(r)) <= 127
+    assert "recargas" in bandeja.dica(r)
+
+
+def test_a_stop_within_the_day_or_a_first_start_is_no_warning():
+    hoje_8h = datetime(2026, 12, 1, 8, 15, tzinfo=BRT)
+    assert estado.registrar_parada(hoje_8h, None) is None
+    assert estado.registrar_parada(
+        hoje_8h, (hoje_8h - timedelta(hours=1)).timestamp()) is None
+    assert estado.aviso_parada(hoje_8h, 7) is None
+
+
+def test_the_supervisor_checks_once_before_its_first_write(monkeypatch):
+    sup, _, _ = montar()
+    bandeja_json = locais.arquivo_bandeja()
+    bandeja_json.parent.mkdir(parents=True, exist_ok=True)
+    bandeja_json.write_text("{}")
+    dois_dias = time.time() - 2 * 86400
+    os.utime(bandeja_json, (dois_dias, dois_dias))
+    r = sup.atualizar_estado(cfg_fn=lambda: (_ for _ in ()).throw(
+        RuntimeError("x")))
+    assert estado.arquivo_parada().exists()
+    estado.arquivo_parada().unlink()
+    sup.atualizar_estado(cfg_fn=lambda: (_ for _ in ()).throw(RuntimeError("x")))
+    assert not estado.arquivo_parada().exists()       # once per start
+    assert r["cor"] == estado.AMARELO
+
+
+def test_the_daemon_catches_up_a_week_of_washes_after_a_start(monkeypatch):
+    from autonf import instalacao
+    monkeypatch.setattr(instalacao, "ler_env", lambda: {})
+    monkeypatch.setattr(instalacao, "ler_segredos",
+                        lambda: {"pfx_password": "x"})
+    env = instalacao.ambiente_processo({})
+    assert env["WASHFISCAL_POLL_DAYS_INICIO"] == "7"
+    # §4.2d: a PC that was off asks before emitting what it missed, and never
+    # emits another month's sale.
+    assert env["WASHFISCAL_RETER_APOS_PARADA_MIN"] == "30"
+    assert env["WASHFISCAL_RETER_VIRADA_MES"] == "1"
+    assert "WASHFISCAL_POLL_DAYS_INICIO" in instalacao.CALCULADAS

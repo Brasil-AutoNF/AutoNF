@@ -8,7 +8,8 @@ exactly what the Linux suite cannot:
 - the service registers under `NT SERVICE\\AutoNF` and starts;
 - that account can unseal the DPAPI secret the elevated setup wrote, read the
   config it may not write, and write its own data folder (it logs there);
-- the portal and the panel answer on loopback;
+- the portal answers on loopback, and the panel only once the window asks;
+- the service runs from its own exe, `autonf-servico.exe`;
 - the tray file is written and fresh;
 - `autonf.exe wf daemon` refuses to start a second writer;
 - uninstalling removes the service and leaves the data folder.
@@ -90,12 +91,22 @@ checar(r.returncode == 0, f"instalar-servico ({r.stderr.strip()[-300:]})")
 qc = subprocess.run([str(SC), "qc", locais.SERVICO], capture_output=True, text=True).stdout
 checar(locais.CONTA_SERVICO.lower() in qc.lower(), "serviço roda como NT SERVICE\\AutoNF")
 checar("AUTO_START" in qc, "início automático")
+checar("autonf-servico.exe" in qc.lower(), "serviço roda de autonf-servico.exe")
 
 # 3. It runs, and it can do its job with only the rights it was given.
 checar(esperar(lambda: http(f"http://127.0.0.1:{locais.PORTA_PORTAL}/") == 200) is True,
        "portal responde 200 em 127.0.0.1:8392")
+time.sleep(15)       # several supervisor passes: the panel must stay down
+checar(http(f"http://127.0.0.1:{locais.PORTA_PAINEL}/") is None,
+       "painel parado enquanto ninguém pede")
+acl_pedidos = subprocess.run([str(ICACLS), str(locais.pasta_pedidos())],
+                             capture_output=True, text=True).stdout
+checar("Users" in acl_pedidos or "Usuários" in acl_pedidos,
+       f"usuários podem pedir o painel:\n{acl_pedidos}")
+from autonf import janela  # noqa: E402
+checar(janela.pedir_painel(), "pedido do painel gravado")
 checar(esperar(lambda: http(f"http://127.0.0.1:{locais.PORTA_PAINEL}/") is not None) is True,
-       "painel responde em 127.0.0.1:8393")
+       "painel responde em 127.0.0.1:8393 depois do pedido")
 bandeja = locais.arquivo_bandeja()
 checar(bool(esperar(bandeja.exists, 150)), "bandeja.json escrito pelo serviço")
 if bandeja.exists():

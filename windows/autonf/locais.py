@@ -8,13 +8,14 @@ Two roots (spec §4):
   (spec §10.1), so deleting it with the program would be a double declaration
   waiting for the next install.
 
-The data root has three folders with three different owners:
+The data root has four folders with different owners:
 
 | folder    | written by                 | read by                  |
 |-----------|----------------------------|--------------------------|
 | `config`  | the elevated wizard only   | the service              |
 | `dados`   | the service (`washfiscal`) | the service, Admins      |
 | `estado`  | the service                | everyone (the tray)      |
+| `pedidos` | anyone logged in           | the service              |
 
 `config` holds what CONTRACT §4.9 keeps out of every web form (`AMBIENTE`,
 `EMIT_SINCE`, `ROLE`, the CNPJ): the service can read it and not change it, so
@@ -105,6 +106,16 @@ def logo_da_empresa() -> Path | None:
 
 def arquivo_segredos() -> Path:
     return pasta_config() / "segredos.bin"
+
+
+def pasta_pedidos() -> Path:
+    """Where the window asks the service for the panel. Holds no data: only
+    a file's modification time is read (`supervisor.painel_pedido_recente`)."""
+    return raiz_dados() / "pedidos"
+
+
+def arquivo_pedido_painel() -> Path:
+    return pasta_pedidos() / "painel"
 
 
 def arquivo_bandeja() -> Path:

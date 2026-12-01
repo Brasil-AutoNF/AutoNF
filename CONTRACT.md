@@ -160,7 +160,12 @@ itself refused while the production box still answers a TCP probe of
 2. **Phase 2:** POST to SEFIN; update status to `emitted` / `rejected` /
    `unknown` (timeout or 5xx / E999).
 3. **Recovery** (`resolve_pending`): every `pending`/`unknown` invoice of the
-   active ambiente is resolved via `GET /dps/{dps_id}` — authorized → mark
+   active ambiente is resolved via `GET /dps/{id}` (the id's 42 digits
+   **without** the "DPS" prefix: since the NT 009 releases homologação
+   answers the prefixed form with 400 E2400, which the âncora reads as
+   `indeterminado` and blocks on; produção accepted both on 2026-11-30, the
+   digits-only form answers correctly in both; `SefinClient.get_dps` strips
+   it) — authorized → mark
    emitted; not found → retransmit **the exact same signed XML, same number**
    from disk. It runs at startup **and in the loop**
    (`Runner.maybe_resolve_pending`, throttled to `RESOLVE_INTERVAL`, never
@@ -427,6 +432,44 @@ tenant that never switched and a no-op for the box, whose pre-cutover rows
 - The recording half is untouched. `policy=off` still means *ingest and record,
   emit nothing*, and `recharge_cycle` still polls and stores every event before
   it asks whether it may declare one.
+
+### 4.2d Held for the operator: after a stop, and across a month (`core/retomada.py`)
+
+Operator's decision, 2026-11-30, from the Windows edition (a PC that is
+switched off at night). Two gates, **both off unless configured**; the box sets
+neither and behaves exactly as before. Both only ever *delay* an emission or
+*hand it to the operator*; neither can cause one.
+
+- **After a stop** (`WASHFISCAL_RETER_APOS_PARADA_MIN`, minutes; 0 = off). The
+  daemon stamps a heartbeat every cycle in its own table (`batimento`, not
+  `runtime_state`: that table must be safe to lose, §7, and a lost heartbeat
+  here would skip a hold). On start, a heartbeat older than the threshold opens
+  a *retomada*; every sale paid **before** that moment and still without a nota
+  is held. No heartbeat at all with money already recorded (an upgrade) opens
+  one too: fail closed. A sale with no parseable time is held. Sales paid after
+  the restart emit as usual. The reason: while it was off, the operator may
+  have issued notas by hand, and emitting those sales again declares them twice.
+- **Across a month** (`WASHFISCAL_RETER_VIRADA_MES`). `dCompet` follows the
+  emission date (§4.2), so a sale from another month is **never emitted by the
+  system** under this gate: it is issued by hand at the Emissor Nacional with
+  the sale's competência and then marked. Releasing a retomada does not release
+  it.
+
+The operator decides on the panel (`/retidas`, password and code, like
+`/identificar`): per sale, "I already issued it by hand", then "emit the rest".
+The panel writes a marker (`retencao/pendentes/`) and the daemon applies it
+(§4.9), before `emit` in the same cycle, hand-issued rows first and in one
+transaction with the release, so a release can never mint a sale the same
+marker said was issued by hand. A marker naming a sale that is not held, or
+already has a nota, is refused whole. "Issued by hand" stamps the row the way
+every hand-declared sale is stamped (`transactions.adopted = 1`,
+`recharge_events.excluded = 1`), so it leaves `pending_emission` and
+`nao_declarado` the same way, and `retencao_decisoes` records who said so.
+
+Held rows are still **undeclared money**: `ledger` and the extrato are
+unchanged. Only the monitor splits them out of the backlog, with the emitter's
+own predicate, into `retidas`, a yellow condition ("aguardando sua decisão
+no painel"): they wait on a person, not on the emitter.
 
 ### 4.3 Dedup keys are sacred
 
@@ -2446,6 +2489,14 @@ One SQLite file (WAL). Schema lives in `core/db.py` (executed with
     take the four unit fields and drop the rest (§7 caps and ships the log).
 - Washes: `POST {portal}/relatoriogeral/relatorioVendasGeral/format/json/dia/{YYYY-MM-DD}`
   (XHR header) → `consumos[]`. Works for past days (`poll_days` backfill).
+  `WASHFISCAL_POLL_DAYS_INICIO` (unset = `poll_days`) widens only the
+  daemon's **first complete poll after it starts**, so an install on a PC
+  that is switched off at night (the Windows edition sets 7) catches up the
+  days it missed once, instead of polling a week of reports every cycle. A
+  failed first poll keeps the wide look for the next cycle. Dedup makes the
+  replay a no-op; a wash caught up this way is declared with the competência
+  of the day it is emitted (`dCompet` follows `dhEmi`, §4.2), exactly as any
+  late emission already is.
 - Recharges: `relatorioRecargasTotensGeral/format/json` → `recargas[]` —
   **today only; the `/data/{date}` filter is broken server-side** (every
   format/method returns `[]`, even for the current day; verified

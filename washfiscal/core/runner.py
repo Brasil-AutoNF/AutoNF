@@ -32,7 +32,7 @@ from ..ingest import erp
 from ..ingest.erp import PortalUnreachable, SessionExpired
 from ..ingest.models import normalize, normalize_recharge
 from . import ancora as ancora_mod
-from . import db, ledger, saldo, solicitacoes, wallet
+from . import db, ledger, retomada, saldo, solicitacoes, wallet
 from .emission import Emitter, backfill_client_links
 
 log = logging.getLogger("washfiscal.runner")
@@ -145,12 +145,16 @@ class Runner:
         self._saldo_sweep: int | None = None  # last sweep the residual was scored on
         self._registry_day: str | None = None  # last date the daily sync ran
         self._clock = time.monotonic   # seam: the DANFSe retry spans cycles
+        self._primeira_leitura_feita = False  # `poll_days_inicio` until set
 
     # -- real-time ingest ----------------------------------------------------
 
     def _days_to_poll(self) -> list[str]:
         today = datetime.now().date()
-        return [(today - timedelta(days=i)).isoformat() for i in range(self.cfg.poll_days)]
+        n = self.cfg.poll_days
+        if not self._primeira_leitura_feita:
+            n = max(n, self.cfg.poll_days_inicio)
+        return [(today - timedelta(days=i)).isoformat() for i in range(n)]
 
     def ingest_cycle(self, days: list[str] | None = None) -> int:
         """One poll across portals+days; returns count of new transactions."""
@@ -203,6 +207,10 @@ class Runner:
         # only on new sales would make a quiet hour indistinguishable from a
         # blind one — which is exactly the confusion this signal exists to end.
         db.mark_state(self.conn, INGEST_OK_KEY)
+        if days is None:
+            # Only a cycle that got through every day counts: a portal that
+            # failed halfway leaves the long look to be retried next cycle.
+            self._primeira_leitura_feita = True
         if self._adopt_backlog and new:
             log.info("Adopted %d existing transactions as backlog (not emitted)", new)
         self._adopt_backlog = False
@@ -252,8 +260,11 @@ class Runner:
         self.maybe_check_ancora()
         if self._ancora is None or not self._ancora.pode_emitir:
             return new
+        retida = retomada.filtro(self.conn, self.cfg)
         for row in ledger.pending_recharge_invoices(self.conn,
                                                     since=self.cfg.emit_since):
+            if retida(row):
+                continue        # §4.2d: the operator decides on the panel
             try:
                 self.emitter.emit_wallet_recharge(row)
             except Exception:
@@ -400,7 +411,10 @@ class Runner:
         if self._ancora is None or not self._ancora.pode_emitir:
             return 0
         emitted = 0
+        retida = retomada.filtro(self.conn, self.cfg)
         for row in ledger.pending_emission(self.conn, since=self.cfg.emit_since):
+            if retida(row):
+                continue        # §4.2d: the operator decides on the panel
             try:
                 if self.emitter.emit_wash(row) is not None:
                     emitted += 1
@@ -1030,9 +1044,12 @@ class Runner:
         # Through the same daily guard, so the first cycle does not repeat it.
         self.maybe_check_danfse()
         self.maybe_check_cert()
+        # §4.2d: before the first heartbeat, which would erase the evidence.
+        retomada.registrar_inicio(self.conn, self.cfg)
         failures = 0
         while True:
             started = time.monotonic()
+            retomada.bater(self.conn)
             if self.certificate_replaced():
                 log.warning("A1 certificate on disk changed — restarting to "
                             "sign with the new one (the supervisor brings the "
@@ -1064,6 +1081,10 @@ class Runner:
                 self._phase("ingest", self.ingest_cycle),
                 self._phase("resolve", self.maybe_resolve_pending),
                 self._phase("solicitacoes", self.aplicar_solicitacoes),
+                # Before `emit`, so a sale marked as issued by hand is never
+                # minted in the same cycle that releases its retomada.
+                self._phase("retencao", lambda: retomada.aplicar_decisoes(
+                    self.conn, self.cfg.data_dir)),
                 self._phase("emit", self.emit_pending),
                 self._phase("recharge", self.recharge_cycle),
                 self._phase("registry", self.maybe_sync_registry),

@@ -132,6 +132,12 @@ def condicoes(host: dict, sonda: dict, estado: dict) -> dict[str, tuple[int, str
         if f.get("n") and idade is not None and idade > BACKLOG_MAX_S:
             c[chave] = (1, f"{f['n']} {rotulo} sem nota ({_brl(f['cents'])}), "
                            f"a mais antiga há {idade // 60} min")
+    ret = d.get("retidas", {})
+    if ret.get("n"):
+        # §4.2d: waiting on the operator, not on the emitter. Raised at once:
+        # nothing clears it but a person opening the panel.
+        c["retidas"] = (1, f"{ret['n']} venda(s) ({_brl(ret['cents'])}) "
+                           "aguardando sua decisão no painel (Vendas retidas)")
     nd = d.get("nao_declarado", {})
     if nd.get("n"):
         numeros = ", ".join(f"nº {n['n_dps']} {n['status']}"

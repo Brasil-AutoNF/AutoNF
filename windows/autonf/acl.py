@@ -26,6 +26,7 @@ SID_USUARIOS = "S-1-5-32-545"
 # (A;OICI;<rights>;;;<sid>): allow, inherited by files and subfolders.
 _TOTAL = "FA"
 _LEITURA = "FR"
+_ESCRITA = "FRFW"
 
 
 def _ace(direito: str, sid: str) -> str:
@@ -50,6 +51,13 @@ def sddl_estado(sid_servico: str = locais.SID_SERVICO) -> str:
     """The tray runs as whoever is logged in, so Users may read this one. The
     service writes nothing here that identifies anyone (`estado.resumir`)."""
     return (sddl_dados(sid_servico) + _ace(_LEITURA, SID_USUARIOS))
+
+
+def sddl_pedidos(sid_servico: str = locais.SID_SERVICO) -> str:
+    """Users may create and touch a file here, so a window opened by whoever
+    is logged in can ask for the panel. Nothing in it is read but a time, and
+    the panel keeps its own login: asking for it opens nothing."""
+    return (sddl_dados(sid_servico) + _ace(_ESCRITA, SID_USUARIOS))
 
 
 _SDDL_REVISION_1 = 1
@@ -100,12 +108,13 @@ def _aplicar_windows(caminho: str, sddl: str) -> None:
 
 
 def preparar_pastas(sid_servico: str = locais.SID_SERVICO) -> None:
-    """Create the three folders with their permissions. Idempotent: re-running
+    """Create the four folders with their permissions. Idempotent: re-running
     the installer re-applies them, which also repairs a hand-edited ACL."""
     for pasta, sddl, modo in (
             (locais.pasta_config(), sddl_config(sid_servico), 0o750),
             (locais.pasta_dados(), sddl_dados(sid_servico), 0o700),
-            (locais.pasta_estado(), sddl_estado(sid_servico), 0o755)):
+            (locais.pasta_estado(), sddl_estado(sid_servico), 0o755),
+            (locais.pasta_pedidos(), sddl_pedidos(sid_servico), 0o777)):
         pasta.mkdir(parents=True, exist_ok=True)
         if os.name == "nt":
             _aplicar_windows(str(pasta), sddl)

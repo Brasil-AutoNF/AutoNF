@@ -35,6 +35,8 @@ def test_the_three_folders_get_their_own_protected_acls():
     dados = _icacls(locais.pasta_dados()).lower()
     assert ("users" in estado or "usuários" in estado)
     assert "users" not in dados and "usuários" not in dados
+    pedidos = _icacls(locais.pasta_pedidos()).lower()
+    assert "users" in pedidos or "usuários" in pedidos
 
 
 @so_windows

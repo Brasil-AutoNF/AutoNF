@@ -76,6 +76,13 @@ class Console:
             if r.isdigit() and 1 <= int(r) <= len(opcoes):
                 return int(r) - 1
 
+    def qr(self, uri: str) -> None:
+        import io
+        import segno
+        buf = io.StringIO()
+        segno.make(uri, error="m").terminal(out=buf, compact=True)
+        self.mostrar(buf.getvalue())
+
     def arquivo(self, rotulo: str,
                 tipos: tuple[str, str] = ("Certificado A1", "*.pfx *.p12")
                 ) -> Path:
@@ -247,6 +254,15 @@ class Assistente:
             "pelo Emissor Nacional (nfse.gov.br);\n"
             "  - um aplicativo autenticador no celular (Google Authenticator, "
             "Microsoft Authenticator...).\n\n"
+            "Deixe este computador LIGADO até o fim do dia, todos os dias. "
+            "As recargas de carteira só podem ser lidas no próprio dia: as "
+            "feitas com o computador desligado ficam sem nota e precisam ser "
+            "emitidas à mão (o ícone do AutoNF avisa quando isso acontece). "
+            "Lavagens de até 7 dias são recuperadas quando ele volta, mas "
+            "nenhuma vira nota antes de você conferir no painel (Vendas "
+            "retidas) se emitiu alguma à mão enquanto ele estava desligado. "
+            "Vendas de outro mês nunca são emitidas pelo sistema: emita-as à "
+            "mão com a competência certa.\n\n"
             "Nada é gravado até você confirmar no final. O sistema começa em "
             "HOMOLOGAÇÃO: ele lê as vendas e mostra as notas que emitiria, mas "
             "não emite nenhuma nota de verdade.\n")
@@ -643,14 +659,10 @@ class Assistente:
         uri = auth.otpauth_uri(self.p.usuario, segredo_totp,
                                issuer="AutoNF")
         try:
-            import segno
-            import io
-            buf = io.StringIO()
-            segno.make(uri, error="m").terminal(out=buf, compact=True)
-            self.c.mostrar(buf.getvalue())
+            self.c.qr(uri)
         except Exception:
             pass
-        self.c.mostrar(f"Leia o QR acima no aplicativo, ou digite a chave: "
+        self.c.mostrar(f"Leia o QR no aplicativo, ou digite a chave: "
                        f"{segredo_totp}")
         while True:
             codigo = self.c.perguntar("Código de 6 números que o aplicativo mostra")

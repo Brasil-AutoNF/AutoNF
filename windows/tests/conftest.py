@@ -145,6 +145,9 @@ class Roteiro:
         r = self._proxima(pergunta)
         return padrao if r is None else r
 
+    def qr(self, uri):
+        self.dito.append(f"[QR {uri}]")
+
     def escolher(self, rotulo, opcoes):
         self.dito.append(" | ".join(opcoes))
         return self._proxima(rotulo)

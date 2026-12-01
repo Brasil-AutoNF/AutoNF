@@ -11,6 +11,7 @@ It never starts, stops or changes anything. Emission does not depend on it.
 
 from __future__ import annotations
 
+import subprocess
 import threading
 
 from . import estado as estado_mod
@@ -48,11 +49,12 @@ def dica(resumo: dict) -> str:
 def rodar() -> int:
     import pystray
 
-    from . import janela
-
     def abrir_painel(_icone=None, _item=None):
-        threading.Thread(target=janela.abrir, args=("comecar",),
-                         daemon=True).start()
+        # Its own process: WebView2 stays out of the tray, which runs all
+        # day, and closing the window gives its memory back.
+        from .supervisor import comando_autonf
+        subprocess.Popen(comando_autonf() + ["janela", "comecar"],
+                         close_fds=True)
 
     def abrir_portal(_icone=None, _item=None):
         import webbrowser

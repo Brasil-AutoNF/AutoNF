@@ -25,9 +25,21 @@ def _sc(*args: str, verificar: bool = True) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, check=verificar)
 
 
-def linha_de_comando() -> str:
+EXE_SERVICO = "autonf-servico.exe"
+
+
+def comando_servico() -> list[str]:
+    """The service's own exe when frozen (it sits next to `autonf.exe`), so
+    the service and every process it starts carry the service's name."""
+    from pathlib import Path
     from .supervisor import comando_autonf
-    partes = comando_autonf() + ["servico"]
+    if getattr(sys, "frozen", False):
+        return [str(Path(sys.executable).with_name(EXE_SERVICO))]
+    return comando_autonf()
+
+
+def linha_de_comando() -> str:
+    partes = comando_servico() + ["servico"]
     return " ".join(f'"{p}"' if " " in p else p for p in partes)
 
 

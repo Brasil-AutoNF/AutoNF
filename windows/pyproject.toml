@@ -17,5 +17,8 @@ version = { attr = "autonf.__version__" }
 [tool.setuptools.packages.find]
 include = ["autonf*"]
 
+[tool.setuptools.package-data]
+autonf = ["configurar.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

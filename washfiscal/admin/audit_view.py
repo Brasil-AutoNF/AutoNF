@@ -43,10 +43,10 @@ from urllib.parse import parse_qs, urlparse
 
 from . import (aliquota, auth, certificado, conexao, configuracao, credenciais,
                conferencia, extrato, importar, inscricao, interativo,
-               nota_preview, pronto, solicitar, termo)
+               nota_preview, pronto, retidas, solicitar, termo)
 from .. import perfil
 from ..config import Config, aliquota_estado
-from ..core import db, ledger, solicitacoes
+from ..core import db, ledger, retomada, solicitacoes
 
 log = logging.getLogger("washfiscal.audit_view")
 
@@ -863,6 +863,7 @@ def render(d: dict, logged_in: bool = False) -> str:
     # others are ones they visit twice a year.
     emissao = ('<p class="note"><a href="/extrato">Extrato mensal →</a> · '
                '<a href="/conferencia">Conferência diária →</a> · '
+               '<a href="/retidas">Vendas retidas →</a> · '
                '<a href="/identificar">Identificar cliente →</a> · '
                '<a href="/cancelar">Nota cancelada à mão →</a> · '
                '<a href="/emissao">Ver como suas notas são '
@@ -1084,6 +1085,10 @@ class _Handler(BaseHTTPRequestHandler):
                     CSS, self.cfg, termo.ler(self.cfg.data_dir)).encode(),
                     "text/html; charset=utf-8")
                 return
+            if url.path == "/retidas":
+                self._respond(200, retidas.render(self.cfg).encode(),
+                              "text/html; charset=utf-8")
+                return
             if url.path == "/identificar":
                 self._respond(200,
                               solicitar.render_identificar(self.cfg).encode(),
@@ -1261,7 +1266,7 @@ class _Handler(BaseHTTPRequestHandler):
                  "/aliquota", "/configuracao", "/configuracao/previa",
                  "/configuracao/importar",
                  "/credenciais", "/credenciais/testar",
-                 "/identificar", "/cancelar", "/termo")
+                 "/identificar", "/cancelar", "/termo", "/retidas")
         if not self.creds.configured or path not in known:
             self._respond(404, b"nao encontrado", "text/plain; charset=utf-8")
             return
@@ -1308,6 +1313,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._redirect("/entrar")
                 return
             self._do_solicitacao(path)
+            return
+        if path == "/retidas":
+            if not self._user():
+                self._redirect("/entrar")
+                return
+            self._do_retidas()
             return
         form = self._read_form()
         if path == "/sair":
@@ -1875,6 +1886,42 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._respond(200, render(self.cfg, ok=msg).encode(),
                       "text/html; charset=utf-8")
+
+    def _do_retidas(self) -> None:
+        """§4.2d. Password and code, like `/identificar`: ticking "issued by
+        hand" removes a sale from the undeclared count."""
+        who = self._who()
+        form = self._read_form()
+        time.sleep(self.throttle.delay(who))
+        step = self.creds.check(self.creds.user, form.get("senha", ""),
+                                form.get("codigo", ""))
+        if step is None:
+            self.throttle.fail(who)
+            log.warning("Refused a /retidas decision for %s", who)
+            self._respond(401, retidas.render(
+                self.cfg, "Senha ou código inválido.").encode(),
+                "text/html; charset=utf-8")
+            return
+        try:
+            liberar, mao = retidas.decisao(self.cfg, form)
+        except (retomada.DecisaoInvalida, sqlite3.Error) as exc:
+            self._respond(400, retidas.render(self.cfg, str(exc)).encode(),
+                          "text/html; charset=utf-8")
+            return
+        if not self.used_codes.claim(step):
+            self._respond(401, retidas.render(self.cfg,
+                "Esse código já foi usado. Espere o aplicativo trocar de "
+                "código (até 30 segundos) e tente de novo.").encode(),
+                "text/html; charset=utf-8")
+            return
+        self.throttle.clear(who)
+        retomada.registrar_decisao(self.cfg.data_dir, liberar=liberar,
+                                   emitidas_a_mao=mao, quem=self.creds.user)
+        log.info("/retidas: %d liberada(s), %d emitida(s) à mão, por %s",
+                 len(liberar), len(mao), self.creds.user)
+        self._respond(200, retidas.render(self.cfg, ok=(
+            "Decisão registrada. O sistema aplica em até um minuto.")).encode(),
+            "text/html; charset=utf-8")
 
     def _config_page(self, form: dict[str, str], erros=None, erro: str = "",
                      ok: str = "", previa: str = "") -> bytes:

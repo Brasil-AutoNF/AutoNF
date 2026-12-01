@@ -53,8 +53,19 @@ class SefinClient:
         return resp.status_code, _json_or_text(resp)
 
     def get_dps(self, dps_id: str) -> tuple[int, dict[str, Any] | str]:
-        """Consult by DPS id — used for idempotency after a timeout."""
-        resp = self.session.get(f"{self.base_url}/dps/{dps_id}", timeout=self.timeout)
+        """Consult by DPS id — used for idempotency after a timeout.
+
+        The path takes the id's **42 digits, without the "DPS" prefix** that
+        the XML `Id` attribute carries. Since the NT 009 releases, homologação
+        answers the prefixed form with 400 E2400 ("O ID da DPS deve conter 42
+        números"), while produção still accepted both on 2026-11-30 (probed
+        read-only, nº 1 and an unused número, both ambientes). A 400 here is
+        `indeterminado` to the âncora (§4.2b), which blocks every emission, so
+        produção making the same switch would stop the box. The digits-only
+        form answers 200/404 correctly in both, so it is the one we send."""
+        consulta = dps_id[3:] if dps_id.startswith("DPS") else dps_id
+        resp = self.session.get(f"{self.base_url}/dps/{consulta}",
+                                timeout=self.timeout)
         return resp.status_code, _json_or_text(resp)
 
     def get_danfse(self, chave_acesso: str) -> tuple[int, bytes]:

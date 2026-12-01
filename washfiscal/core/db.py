@@ -359,6 +359,26 @@ CREATE TABLE IF NOT EXISTS alertas_saldo (
   explicacao     TEXT,
   explicado_por  TEXT
 );
+-- §4.2d: holding sales after a stop / across a month (core/retomada.py).
+CREATE TABLE IF NOT EXISTS batimento (
+  id      INTEGER PRIMARY KEY CHECK (id = 1),
+  ultimo  TEXT NOT NULL                     -- UTC, 'YYYY-MM-DD HH:MM:SS'
+);
+CREATE TABLE IF NOT EXISTS retomadas (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  parada_desde  TEXT,                       -- UTC; NULL = no heartbeat existed
+  retomada_em   TEXT NOT NULL,              -- UTC
+  liberada_em   TEXT,
+  liberada_por  TEXT
+);
+CREATE TABLE IF NOT EXISTS retencao_decisoes (
+  tabela        TEXT NOT NULL,
+  dedup_key     TEXT NOT NULL,
+  decisao       TEXT NOT NULL,              -- 'emitida_a_mao'
+  decidido_por  TEXT NOT NULL,
+  decidido_em   TEXT NOT NULL,
+  PRIMARY KEY (tabela, dedup_key)
+);
 -- NOTE: the uniqueness index for alertas_saldo is created in `_migrate`, not
 -- here. It covers `carteira`, a column added later — and SCHEMA runs BEFORE
 -- `_migrate` on every connect, so an index naming it would fail on exactly the

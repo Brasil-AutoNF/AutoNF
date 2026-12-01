@@ -1,6 +1,7 @@
 """`autonf <comando>`: one program, every role.
 
-    assistente          the setup wizard (spec §5); elevated
+    configurar          the setup wizard in a window (spec §5); elevated
+    assistente          the same wizard in the console; elevated
     servico             what the Service Control Manager starts
     servico --console   the same supervisor in the foreground (development)
     instalar-servico    register and start the service; elevated
@@ -51,6 +52,9 @@ def main(argv: list[str] | None = None) -> int:
         from . import servico_windows
         instalar = servico_windows.instalar if os.name == "nt" else None
         return Assistente(instalar_servico=instalar).rodar()
+    if comando == "configurar":
+        from . import configurar
+        return configurar.rodar()
     if comando == "servico":
         if "--console" in resto or os.name != "nt":
             import threading
