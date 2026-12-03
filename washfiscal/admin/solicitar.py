@@ -186,13 +186,13 @@ o extrato pare de contar essa nota. A SEFIN nunca nos avisa desses eventos —
 o que estiver registrado aqui é tudo o que o sistema sabe.</p></div>
 <h2>A nota</h2>
 <form class="login" method="post" action="/cancelar">
-<label for="k">chave de acesso (50 dígitos)</label>
-<input id="k" name="chave" inputmode="numeric" required
+<label for="k">chave de acesso (50 caracteres)</label>
+<input id="k" name="chave" autocapitalize="characters" required
  value="{html.escape(f.get('chave', ''))}">
 <label for="t">o que aconteceu</label>
 <select id="t" name="evento">{opcoes}</select>
 <label for="sb">chave da nota substituta (só para substituição)</label>
-<input id="sb" name="substituta" inputmode="numeric"
+<input id="sb" name="substituta" autocapitalize="characters"
  value="{html.escape(f.get('substituta', ''))}">
 <label for="dt">data (AAAA-MM-DD, opcional)</label>
 <input id="dt" name="ocorrido_em" placeholder="2026-08-13"

@@ -60,6 +60,8 @@ from pathlib import Path
 
 from lxml import etree
 
+from . import chave_acesso
+
 NFSE_NS = "http://www.sped.fazenda.gov.br/nfse"
 
 # NT 008/2026 §2.4.3: the exact URL the QR code must encode. Byte-for-byte the
@@ -567,7 +569,7 @@ def render(xml: bytes, situacao: str = "") -> str:
 
     # "Informar o id da NFS-e sem o prefixo 'NFS'" (§2.4.5).
     chave = (inf.get("Id") or "").removeprefix("NFS")
-    if not re.fullmatch(r"\d{50}", chave):
+    if not chave_acesso.valida(chave):
         raise DanfseIndisponivel(f"chave de acesso inesperada: {chave!r}")
 
     tp_amb = _t(dps, "tpAmb")

@@ -6,4 +6,4 @@ every CONTRACT §4 invariant) lives in the pinned `washfiscal` wheel. This
 package only installs it, configures it, supervises it and shows it.
 """
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"

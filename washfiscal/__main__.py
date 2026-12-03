@@ -246,14 +246,14 @@ def main() -> int:
         help="record a nota cancelled or substituted BY HAND at the Emissor "
              "Nacional — SEFIN never reports these back, so the audit view "
              "only knows what is recorded here")
-    p_canc.add_argument("--chave", help="50-digit chave de acesso")
+    p_canc.add_argument("--chave", help="50-character chave de acesso")
     p_canc.add_argument("--tipo", default="cancelamento",
                         choices=list(ledger.EVENTO_TIPOS))
     p_canc.add_argument("--em", help="date it was done (YYYY-MM-DD)")
     p_canc.add_argument("--motivo")
     p_canc.add_argument("--substituta", help="chave of the replacement nota")
     p_canc.add_argument("--from-file", metavar="PATH",
-                        help="read every 50-digit chave found in a file "
+                        help="read every 50-character chave found in a file "
                              "(the duplicates worklist in data/ is one)")
     p_canc.add_argument("--corrigir", action="store_true",
                         help="replace the recorded tipo of a nota already "
@@ -540,8 +540,9 @@ def main() -> int:
               f"O daemon retransmite no próximo resolve.")
         return 1 if recusadas else 0
     if args.command == "cancelada":
-        import re
         import sqlite3
+
+        from .fiscal import chave_acesso
         conn = db.connect(cfg.data_dir / "washfiscal.db", cfg.ambiente)
         if args.list:
             rows = ledger.nota_eventos(conn, cfg.ambiente)
@@ -554,7 +555,8 @@ def main() -> int:
             return 0
         chaves = [args.chave] if args.chave else []
         if args.from_file:
-            chaves = re.findall(r"\d{50}", Path(args.from_file).read_text(encoding="utf-8"))
+            chaves = chave_acesso.encontrar(
+                Path(args.from_file).read_text(encoding="utf-8"))
             print(f"{len(chaves)} chave(s) encontrada(s) em {args.from_file}")
         if not chaves:
             print("informe --chave ou --from-file", file=sys.stderr)

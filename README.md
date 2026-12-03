@@ -19,8 +19,9 @@ senhas, aos clientes ou ao dinheiro.
 
 - Windows 10 ou 11, 64 bits, **ligado até o fim de cada dia**. A VendPago só
   mostra as recargas de carteira do dia corrente: as feitas com o computador
-  desligado ficam sem nota e precisam ser emitidas à mão (o ícone do AutoNF
-  avisa quando isso aconteceu). As lavagens dos últimos 7 dias são
+  desligado só são lidas se ele for ligado de novo no mesmo dia. As outras ficam
+  sem nota e precisam ser emitidas à mão (o ícone do AutoNF avisa quando isso
+  aconteceu). As lavagens dos últimos 7 dias são
   recuperadas quando o computador volta, mas **nada do período em que ele
   ficou desligado vira nota sem você confirmar** no painel (Vendas retidas):
   você marca o que já emitiu à mão e o sistema emite o resto. Uma venda de

@@ -93,6 +93,11 @@ def hospedar() -> int:
                                      waitHint=60_000)
             win32event.SetEvent(self.evento)
 
+        # Turning the PC off is a shutdown, not a stop. Without this handler
+        # pywin32 does not subscribe to it and Windows just kills the service,
+        # leaving the decrypted key on disk until the next start.
+        SvcShutdown = SvcStop
+
         def SvcDoRun(self):
             configurar_log()
 

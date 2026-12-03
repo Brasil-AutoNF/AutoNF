@@ -6,6 +6,7 @@ import json
 import os
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -175,6 +176,61 @@ def test_stopping_terminates_every_child():
     assert sup.vivos()["daemon"] == 0
 
 
+# --- the decrypted key on disk ------------------------------------------------
+
+def _chave(pasta):
+    pasta.mkdir(parents=True, exist_ok=True)
+    f = pasta / "govapi-abc-key.pem"
+    f.write_text("chave")
+    return f
+
+
+def test_each_child_has_its_own_temp_folder():
+    sup, iniciados, _ = montar()
+    sup.passo()
+    pastas = [p.env["TEMP"] for p in iniciados]
+    assert len(set(pastas)) == 3
+    for p in iniciados:
+        assert p.env["TMP"] == p.env["TEMP"] and os.path.isdir(p.env["TEMP"])
+
+
+def test_stopping_removes_the_keys_the_children_left():
+    """`terminate` on Windows is TerminateProcess: no `atexit`, so the child
+    never deletes the decrypted key it wrote for mTLS."""
+    sup, iniciados, _ = montar()
+    sup.passo()
+    chaves = [_chave(Path(p.env["TEMP"])) for p in iniciados]
+    sup.parar()
+    assert not any(c.exists() for c in chaves)
+
+
+def test_a_crashed_childs_key_goes_and_its_siblings_stays():
+    sup, iniciados, _ = montar()
+    sup.passo()
+    daemon, portal = (_chave(Path(p.env["TEMP"])) for p in iniciados[:2])
+    iniciados[0].codigo = 1
+    sup.passo()
+    assert not daemon.exists() and portal.exists()
+
+
+def test_closing_the_panel_removes_its_key():
+    quer = {"quer": True}
+    sup, iniciados, _ = montar(painel=quer)
+    sup.passo()
+    chave = _chave(Path(iniciados[-1].env["TEMP"]))
+    quer["quer"] = False
+    sup.passo()
+    assert not chave.exists()
+
+
+def test_a_start_sweeps_what_a_power_cut_or_an_older_version_left():
+    raiz = locais.pasta_dados() / "tmp"
+    antiga, do_filho = _chave(raiz), _chave(raiz / "daemon")
+    sup, iniciados, _ = montar()
+    sup.rodar(lambda _: True)
+    assert not antiga.exists() and not do_filho.exists()
+
+
 # --- `autonf wf` ------------------------------------------------------------
 
 @pytest.mark.parametrize("comando", sorted(cli.SO_PELO_SERVICO))
@@ -299,6 +355,9 @@ def test_a_stop_across_midnight_warns_for_the_rest_of_that_day():
     aviso = estado.aviso_parada(hoje_8h + timedelta(hours=3), 7)
     assert aviso.startswith("Parado de 30/11 18:02 a 01/12 08:15")
     assert "recargas" in aviso and "lavagens" not in aviso
+    # Today's are still on the ERP's report and the daemon reads them: telling
+    # the operator to issue those by hand invites a double declaration.
+    assert "recargas da parada até 30/11 sem nota" in aviso
     r = estado.resumir({"condicoes": {}}, SONDA, avisos=[aviso])
     assert r["cor"] == estado.AMARELO and r["linha"] == aviso
     # The next day it is history, not a warning.

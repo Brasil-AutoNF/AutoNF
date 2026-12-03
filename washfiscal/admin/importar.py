@@ -62,16 +62,11 @@ from decimal import Decimal, InvalidOperation
 from lxml import etree
 
 from ..config import Config
+from ..fiscal import chave_acesso
 
 log = logging.getLogger(__name__)
 
 NFSE_NS = "http://www.sped.fazenda.gov.br/nfse"
-
-# 50 digits. Nothing else is parsed out of it here: the field layout is
-# SEFIN's, and re-implementing it would be a second source of truth for values
-# the XML states authoritatively. The check exists only so a typo does not
-# spend an authenticated call to a government API.
-CHAVE_RE = re.compile(r"^\d{50}$")
 
 # Per session, per process, on `conexao.INTERVALO`'s reasoning: this reaches
 # the Receita's own infrastructure with the tenant's certificate.
@@ -118,13 +113,19 @@ class Proposta:
 
 
 def validar_chave(bruto: str) -> str:
-    """Digits only, exactly 50, or a message the tenant can act on."""
-    limpo = re.sub(r"[^0-9]", "", bruto or "")
+    """Exactly a chave, or a message the tenant can act on.
+
+    Only the shape: nothing is parsed out of it, because the field layout is
+    SEFIN's and the XML states those values authoritatively. The check exists
+    so a typo does not spend an authenticated call to a government API.
+    """
+    limpo = chave_acesso.limpar(bruto)
     if not limpo:
-        raise ImportError_("Cole a chave de acesso da nota (50 números).")
-    if not CHAVE_RE.match(limpo):
+        raise ImportError_("Cole a chave de acesso da nota (50 caracteres).")
+    if not chave_acesso.valida(limpo):
         raise ImportError_(
-            f"A chave de acesso tem 50 números; esta tem {len(limpo)}. "
+            "A chave de acesso tem 50 caracteres (números e, nas notas novas, "
+            f"também letras); esta tem {len(limpo)}. "
             "Ela aparece na consulta do nfse.gov.br e no DANFSe da nota.")
     return limpo
 
@@ -144,7 +145,7 @@ def importar(cfg: Config, chave: str, sefin=None) -> Proposta:
     if status == 404:
         raise ImportError_(
             "A SEFIN não encontrou nenhuma nota com essa chave. Confira os "
-            "50 números.")
+            "50 caracteres.")
     if status != 200:
         log.warning("Import fetch returned %s", status)
         raise ImportError_(
@@ -297,7 +298,7 @@ certificado digital</strong> e preenche os campos abaixo com o que a nota diz,
 para você conferir. <strong>Nada é salvo por aqui</strong>: depois de conferir,
 você salva no fim da página como sempre.</p>"""
 
-    # Said before the tenant types 50 digits, not after. The A1 has to come
+    # Said before the tenant types 50 characters, not after. The A1 has to come
     # first anyway (`docs/onboarding.md` §4) and the checklist already orders
     # `certificado` ahead of `fiscal` — but this page never mentioned the
     # dependency, so the only way to discover it was to fill the field in and
@@ -322,8 +323,8 @@ fica disponível aqui.</p>
         avisos = _lido(cfg, proposta)
     return intro + f"""<div class="bloco">
 {avisos}
-<div class="campo"><label for="chave">chave de acesso (50 números)</label>
-<input id="chave" name="chave" inputmode="numeric" autocomplete="off"
+<div class="campo"><label for="chave">chave de acesso (50 caracteres)</label>
+<input id="chave" name="chave" autocapitalize="characters" autocomplete="off"
  value="{html.escape(chave)}"
  placeholder="{'0' * 8}…"></div>
 <div class="acoes">

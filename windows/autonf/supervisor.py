@@ -27,6 +27,7 @@ service, and the tray and the window are only views of it.
 from __future__ import annotations
 
 import logging
+import shutil
 import subprocess
 import sys
 import time
@@ -91,6 +92,31 @@ def painel_pedido_recente(ocioso_apos: float = PAINEL_OCIOSO_APOS) -> bool:
     return idade < ocioso_apos
 
 
+def pasta_tmp(nome: str) -> Path:
+    """One child's TEMP, so its leftovers can go without touching a sibling's."""
+    return locais.pasta_dados() / "tmp" / nome
+
+
+def limpar_tmp(pasta: Path) -> None:
+    """Delete what a process that is gone left in its TEMP: above all the
+    decrypted A1 key `load_pfx` writes for mTLS. The engine removes it with
+    `atexit`, which never runs here: `terminate` on Windows is
+    TerminateProcess, and a power cut asks nobody."""
+    try:
+        itens = list(pasta.iterdir())
+    except OSError:
+        return                      # never created: nothing was left
+    for item in itens:
+        try:
+            if item.is_dir() and not item.is_symlink():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+        except OSError as exc:
+            log.warning("não consegui apagar o temporário %s: %s",
+                        item.name, exc)
+
+
 def certificado_utilizavel(env: dict[str, str]) -> bool:
     """Can the A1 be opened with the stored password? Asked without
     `load_pfx`, which writes the decrypted key to a temporary file every call."""
@@ -127,8 +153,8 @@ class Supervisor:
         parada = estado_mod.registrar_parada(agora, ultimo)
         if parada:
             log.warning("serviço ficou parado de %s a %s; recargas desse "
-                        "período não podem ser lidas", parada["desde"],
-                        parada["ate"])
+                        "período feitas antes de %s não podem ser lidas",
+                        parada["desde"], parada["ate"], parada["dia"])
 
     def passo(self) -> None:
         """One pass: (re)start whatever is down and due."""
@@ -156,6 +182,7 @@ class Supervisor:
                 log.warning("[%s] saiu (código %s); reinicia em %.0f s",
                             f.nome, codigo, f.espera)
                 f.proc = None
+                limpar_tmp(pasta_tmp(f.nome))
                 f.proximo_inicio = agora + f.espera
                 f.espera = min(f.espera * 2, BACKOFF_MAXIMO)
                 continue
@@ -172,7 +199,10 @@ class Supervisor:
                 f.proximo_inicio = agora + ESPERA_CERTIFICADO
                 continue
             f.avisado_sem_certificado = False
-            f.proc = self.popen(f.argv, env=env, stdin=subprocess.DEVNULL,
+            tmp = pasta_tmp(f.nome)
+            tmp.mkdir(parents=True, exist_ok=True)
+            f.proc = self.popen(f.argv, env={**env, "TEMP": str(tmp),
+                                             "TMP": str(tmp)}, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL,
                                 **_sem_janela())
@@ -222,6 +252,8 @@ class Supervisor:
         return resumo
 
     def rodar(self, parar_quando: callable, intervalo: float = 5.0) -> None:
+        # No child is running yet, so everything in there is a leftover.
+        limpar_tmp(locais.pasta_dados() / "tmp")
         while not parar_quando(intervalo):
             try:
                 self.passo()
@@ -230,6 +262,7 @@ class Supervisor:
                     self.atualizar_estado()
             except Exception:
                 log.exception("passo do supervisor falhou; seguindo")
+        log.info("serviço parando")
         self.parar()
 
     def parar(self) -> None:
@@ -247,7 +280,9 @@ class Supervisor:
                 f.proc.wait(timeout=max(0.0, limite - time.monotonic()))
             except subprocess.TimeoutExpired:
                 f.proc.kill()
+                f.proc.wait()
             f.proc = None
+            limpar_tmp(pasta_tmp(f.nome))
 
     @staticmethod
     def _encerrar(f: Filho) -> None:
@@ -256,6 +291,8 @@ class Supervisor:
             f.proc.wait(timeout=GRACA_PARADA)
         except subprocess.TimeoutExpired:
             f.proc.kill()
+            f.proc.wait()
+        limpar_tmp(pasta_tmp(f.nome))
 
 
 def _sem_janela() -> dict:

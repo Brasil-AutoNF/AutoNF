@@ -161,7 +161,7 @@ exactly this — a typo must not cost a fresh code off the phone).
 
 ### 5.2 Validation, in order
 
-1. **Shape.** 50 digits after stripping spaces and dots. Nothing is parsed out
+1. **Shape.** 50 characters (digits, and letters from NT 009 release 3) after stripping spaces and dots. Nothing is parsed out
    of the chave beyond that — the field layout is SEFIN's, and re-implementing
    it here would be a second source of truth for values the XML states
    authoritatively. The check exists only to avoid spending a SEFIN call on a

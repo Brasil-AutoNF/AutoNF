@@ -50,7 +50,7 @@ from . import cartaz
 from .. import perfil
 from .. import tema as tema_mod
 from ..config import _PACKAGED_LOGO, Branding, Config
-from ..fiscal import danfse
+from ..fiscal import chave_acesso, danfse
 from ..ingest.clients import cpf_is_valid
 
 log = logging.getLogger("washfiscal.portal")
@@ -59,8 +59,6 @@ log = logging.getLogger("washfiscal.portal")
 # enumerating the 279M valid CPFs.
 RATE_LIMIT_MAX = 30
 RATE_LIMIT_WINDOW = 300.0  # seconds
-
-_CHAVE_RE = re.compile(r"\d{50}")  # NFS-e nacional chave de acesso
 
 # The national public consultation, and the exact URL the QR code on a printed
 # DANFSe must encode (NT 008/2026 §4 — "https://www.nfse.gov.br/ConsultaPublica/
@@ -263,7 +261,7 @@ def query_recibo(conn: sqlite3.Connection, chave: str,
                  ambiente: str, hours: int) -> sqlite3.Row | None:
     """One recibo by chave de acesso, with its buyer — or None.
 
-    Keyed by the 50-digit chave, never by `invoices.id`: ids are sequential, so
+    Keyed by the 50-character chave, never by `invoices.id`: ids are sequential, so
     an id-keyed URL would let anyone walk /recibo/1,2,3… and harvest names and
     document endings without knowing a single CPF.
 
@@ -938,7 +936,7 @@ class _Handler(BaseHTTPRequestHandler):
         answer — the URL must not tell an outsider which chaves exist.
         """
         row = None
-        if _CHAVE_RE.fullmatch(chave):
+        if chave_acesso.valida(chave):
             conn = connect_readonly(self.cfg.db_path)
             try:
                 row = query_recibo(conn, chave, self.cfg.ambiente,
@@ -958,7 +956,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.cfg.portal_recibo_hours, ambiente=self.cfg.ambiente))
 
     def _serve_danfse(self, chave: str) -> None:
-        if not _CHAVE_RE.fullmatch(chave):
+        if not chave_acesso.valida(chave):
             self._html(404, _page("<div class='aviso'>Nota não encontrada."
                                   "</div>" + _form(), self.branding,
                                   self.cfg.ambiente))

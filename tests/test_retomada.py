@@ -261,6 +261,22 @@ def test_the_page_lists_the_held_sales_behind_the_session(painel):
     assert "emitir as não" in body
 
 
+@pytest.mark.parametrize("ambiente,emite", [("producao", True),
+                                            ("homologacao", False),
+                                            ("outro", False)])
+def test_an_empty_page_promises_emission_only_in_producao(tmp_path, ambiente,
+                                                          emite):
+    """§4.2c: outside produção nothing is ever transmitted, so "nothing held"
+    must not read as "everything is being emitted"."""
+    from washfiscal.admin import retidas
+    cfg = replace(cfg_(tmp_path), ambiente=ambiente)
+    db.connect(cfg.db_path).close()
+    body = retidas.render(cfg)
+    assert "Nenhuma venda retida" in body
+    assert ("está sendo emitido normalmente" in body) is emite
+    assert ("não emite nenhuma nota" in body) is not emite
+
+
 def test_a_decision_needs_both_factors_and_lands_as_a_marker(painel):
     from washfiscal.admin import retidas
 

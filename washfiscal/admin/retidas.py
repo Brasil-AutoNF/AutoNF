@@ -93,8 +93,16 @@ def render(cfg: Config, erro: str = "", ok: str = "") -> str:
         blocos += (f'<div class="erro">Uma decisão não foi aplicada: '
                    f'{html.escape(d.get("resultado", ""))}</div>')
     if not itens:
-        blocos += ('<p class="okbox">Nenhuma venda retida. Tudo o que o sistema '
-                   'leu está sendo emitido normalmente.</p>')
+        # Keyed on "not produção", as the portal's banner is (§4.7): only
+        # produção emits (§4.2c), so only there is an empty list good news.
+        if cfg.ambiente == "producao":
+            blocos += ('<p class="okbox">Nenhuma venda retida. Tudo o que o '
+                       'sistema leu está sendo emitido normalmente.</p>')
+        else:
+            blocos += ('<p class="note">Nenhuma venda retida. Este sistema está '
+                       'em teste: ele lê e registra as vendas, mas não emite '
+                       'nenhuma nota, então nada fica retido aqui. As vendas '
+                       'deste período são suas para emitir à mão.</p>')
     ids = "".join(f'<input type="hidden" name="retomada[]" value="{r["id"]}">'
                   for r in abertas)
     if parada:

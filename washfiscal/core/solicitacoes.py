@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..fiscal import chave_acesso
 from ..ingest.clients import cnpj_is_valid, cpf_is_valid
 from . import ledger, wallet
 
@@ -54,9 +55,6 @@ RECUSADAS = "recusadas"
 IDENTIFICACAO = "identificacao"
 CANCELAMENTO = "cancelamento"
 TIPOS = (IDENTIFICACAO, CANCELAMENTO)
-
-# The chave de acesso, as everywhere else that accepts one from a human.
-CHAVE_RE = re.compile(r"\d{50}")
 
 # `pedido` shorter than this is not a record of anything. Deliberately small:
 # the point is to make the field cost a thought, not to police the wording.
@@ -168,12 +166,13 @@ def normalizar_pedido(bruto: str) -> str:
 
 
 def normalizar_chave(bruto: str) -> str:
-    digitos = re.sub(r"\D", "", bruto or "")
-    if not CHAVE_RE.fullmatch(digitos):
+    chave = chave_acesso.limpar(bruto)
+    if not chave_acesso.valida(chave):
         raise SolicitacaoInvalida(
-            f"A chave de acesso tem 50 dígitos; você informou {len(digitos)}. "
+            "A chave de acesso tem 50 caracteres (números e, nas notas novas, "
+            f"também letras); você informou {len(chave)}. "
             "Ela aparece no DANFSe e no Emissor Nacional.")
-    return digitos
+    return chave
 
 
 # --- writing (the panel side) -----------------------------------------------
@@ -352,7 +351,7 @@ def _aplicar_uma(conn: sqlite3.Connection, dados: dict,
     if dados.get("tipo") == CANCELAMENTO:
         chave = str(dados.get("chave") or "")
         evento = str(dados.get("evento") or "")
-        if not CHAVE_RE.fullmatch(chave) or evento not in ledger.EVENTO_TIPOS:
+        if not chave_acesso.valida(chave) or evento not in ledger.EVENTO_TIPOS:
             return "solicitação incompleta"
         nossa = conn.execute(
             "SELECT 1 FROM invoices WHERE ambiente = ? AND chave_acesso = ?",

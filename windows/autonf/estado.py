@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import acl, locais
@@ -105,8 +105,12 @@ def aviso_parada(agora: datetime, dias_recuperados: int) -> str | None:
         return None
     # Short: the tray tooltip holds 127 characters, homologação's prefix
     # included.
+    # Only up to the day before: the ERP still lists the recharges of the day
+    # the service came back, and the daemon reads those itself. Asking for them
+    # by hand as well is how the same money gets declared twice.
+    perdidas = ate.date() - timedelta(days=1)
     texto = (f"Parado de {desde:%d/%m %H:%M} a {ate:%d/%m %H:%M}: recargas "
-             "desse período sem nota, emita à mão")
+             f"da parada até {perdidas:%d/%m} sem nota, emita à mão")
     if (ate.date() - desde.date()).days >= dias_recuperados:
         texto += f"; lavagens de mais de {dias_recuperados} dias também"
     return texto

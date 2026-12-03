@@ -461,7 +461,9 @@ The panel writes a marker (`retencao/pendentes/`) and the daemon applies it
 (§4.9), before `emit` in the same cycle, hand-issued rows first and in one
 transaction with the release, so a release can never mint a sale the same
 marker said was issued by hand. A marker naming a sale that is not held, or
-already has a nota, is refused whole. "Issued by hand" stamps the row the way
+already has a nota, is refused whole. Outside produção the page is always
+empty, because the pending selectors refuse rows read there (§4.2c), and it
+says that nothing is emitted rather than that everything is. "Issued by hand" stamps the row the way
 every hand-declared sale is stamped (`transactions.adopted = 1`,
 `recharge_events.excluded = 1`), so it leaves `pending_emission` and
 `nao_declarado` the same way, and `retencao_decisoes` records who said so.
@@ -1684,7 +1686,7 @@ nowhere:
 - It **expires 24 h after emission** (`WASHFISCAL_PORTAL_RECIBO_HORAS`),
   enforced on the `/recibo/{chave}` route itself and not merely on the link, so
   a saved URL stops working. It is a nudge to get registered, not an archive.
-- Keyed by the 50-digit **chave de acesso, never by `invoices.id`** — ids are
+- Keyed by the 50-character **chave de acesso, never by `invoices.id`** — ids are
   sequential, so an id-keyed URL would let anyone enumerate `/recibo/1,2,3…`
   and harvest names and document endings without knowing a single CPF.
 - It publishes the **first name only** and the document masked to its **last
@@ -2623,6 +2625,17 @@ One SQLite file (WAL). Schema lives in `core/db.py` (executed with
   repo in reach. Unconditional, the next `washfiscal-deploy` would silently
   restore the expired file and emission would stop days later for no visible
   reason. To push the repo's copy deliberately, use `washfiscal-cert`.
+- **The chave de acesso is 50 characters, not 50 digits.** NT 009 release 3
+  (official cronograma of 27/11/2026: produção 07/12/2026, still "inicial")
+  builds its nine-digit random code from the DPS série plus four *alphanumeric*
+  characters, and the NT 009 schema already admits letters in the CNPJ stretch.
+  `fiscal/chave_acesso.py` is the only definition of the shape: the portal's
+  `/danfse` and `/recibo`, our DANFSe, `/cancelar`, `/importar` and
+  `cancelada --from-file` all ask it. **Never write `\d{50}` or strip letters
+  from a chave again**: the nota is authorized either way, and it is the client
+  who gets "não encontrada". It stays ASCII `[0-9A-Z]` because the portal uses
+  it as a file name. The release's own text was unpublished on 2026-12-02, so
+  upper case is taken from the NT 009 schema; check the first real one.
 - `E999` = uncatalogued internal SEFIN error, observed environment-wide
   during outages → transient, retryable. `E0207` = tomador document rejected
   against the live Receita registry (see §4.4). HTTP 5xx → retryable.
@@ -2812,7 +2825,8 @@ Four decisions worth keeping:
   start in the DPS.
 
 The renderer **refuses rather than rendering holes** (`DanfseIndisponivel`) on
-an XML it cannot parse, one with no `infDPS`, or a chave that is not 50 digits.
+an XML it cannot parse, one with no `infDPS`, or a chave that is not
+`chave_acesso.valida`.
 A DANFSe assembled from half a document is the one outcome worse than sending
 the client to the national consultation, which is what the portal still does
 when everything else fails.
@@ -3492,7 +3506,7 @@ doubles as a SEFIN↔DB consistency audit on a healthy system. Full runbook:
 | **DPS** | Declaração de Prestação de Serviços — the signed XML we submit; one DPS → one NFS-e. |
 | **SEFIN (Nacional)** | The government API that authorizes DPS and returns the NFS-e. |
 | **tomador** | The service *recipient* on the invoice. "Sem tomador informado" = issued without identifying the customer (legal, and our default when no sanctioned binding exists). |
-| **chave de acesso** | 50-digit national key of an authorized NFS-e; publicly verifiable at nfse.gov.br. |
+| **chave de acesso** | 50-character national key of an authorized NFS-e (all digits until NT 009 release 3, which brings letters, §6); publicly verifiable at nfse.gov.br. |
 | **DANFSe** | The printable PDF representation of an NFS-e. |
 | **homologação / produção** | Test vs real fiscal environment. |
 | **competência** | The date the service is deemed rendered (we use the sale date). |

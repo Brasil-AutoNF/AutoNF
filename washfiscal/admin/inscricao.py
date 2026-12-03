@@ -256,7 +256,7 @@ PRE_REQUISITOS = (
     # automation before it exists would make the first page of the product a
     # page that lies.
     ("A chave de acesso de uma nota que você já emitiu à mão",
-     "São os 50 dígitos de uma NFS-e desta mesma empresa, emitida antes de "
+     "São os 50 caracteres de uma NFS-e desta mesma empresa, emitida antes de "
      "instalar o sistema. É dela que saem os seus dados fiscais, e é a data "
      "dela que diz a partir de quando este sistema pode emitir sem declarar "
      "de novo o que você já declarou à mão."),

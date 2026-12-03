@@ -250,7 +250,7 @@ class Assistente:
             "  - o certificado digital A1 da empresa, como ARQUIVO (.pfx ou .p12),"
             " e a senha dele;\n"
             "  - o usuário e a senha da VendPago;\n"
-            "  - a chave de acesso (50 números) de uma nota que você já emitiu "
+            "  - a chave de acesso (50 caracteres) de uma nota que você já emitiu "
             "pelo Emissor Nacional (nfse.gov.br);\n"
             "  - um aplicativo autenticador no celular (Google Authenticator, "
             "Microsoft Authenticator...).\n\n"
@@ -355,7 +355,7 @@ class Assistente:
         from washfiscal.config import parse_aliquota
         self.c.mostrar(f"{NEGRITO}3. Regras fiscais, a partir de uma nota sua{NORMAL}")
         self.c.mostrar(
-            "Cole a chave de acesso (50 números) de uma nota de serviço que você "
+            "Cole a chave de acesso (50 caracteres) de uma nota de serviço que você "
             "já emitiu pelo Emissor Nacional para a lavanderia. O sistema lê "
             "nela o código do serviço e o regime, usando o seu certificado.\n"
             "Se o seu município não emite pelo Emissor Nacional, a consulta não "
