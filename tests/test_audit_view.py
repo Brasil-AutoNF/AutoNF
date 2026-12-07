@@ -201,7 +201,7 @@ def test_the_duplicates_worklist_is_never_hidden(conn, tmp_path):
 def test_page_renders_with_an_empty_database(conn, tmp_path):
     _, data = collect(conn, tmp_path)
     page = audit_view.render(data)
-    assert "Auditoria fiscal" in page
+    assert "Detalhes técnicos" in page
     assert "Nenhuma" in page  # no pendências
 
 

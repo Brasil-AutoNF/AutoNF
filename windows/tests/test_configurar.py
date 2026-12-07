@@ -113,3 +113,64 @@ def test_the_page_ships_with_the_package_and_loads_nothing_from_outside():
     assert "pywebviewready" in pagina
     for proibido in ("http://", "https://", "<script src", "<link "):
         assert proibido not in pagina
+
+
+def _uma_pergunta(c, chamada):
+    """Runs one console call in a thread; returns (event, outcome getter)."""
+    p = c.p
+    saida = {}
+
+    def wizard():
+        try:
+            saida["v"] = chamada()
+        except Exception as exc:          # noqa: BLE001 - the test reads it
+            saida["exc"] = exc
+    t = threading.Thread(target=wizard, daemon=True)
+    t.start()
+    while not [e for e in p.eventos(0)["eventos"] if e["t"] == "pergunta"]:
+        pass
+    ev = [e for e in p.eventos(0)["eventos"] if e["t"] == "pergunta"][-1]
+    return ev, t, saida
+
+
+def test_voltar_from_the_page_goes_back_only_where_offered():
+    from autonf.assistente import Voltar
+    p = configurar.Ponte()
+    c = configurar.ConsoleJanela(p)
+    c.pode_voltar = True
+    ev, t, saida = _uma_pergunta(c, lambda: c.perguntar("Nome"))
+    assert ev["voltar"] is True
+    p.responder(ev["id"], configurar.VOLTAR)
+    t.join(5)
+    assert isinstance(saida.get("exc"), Voltar)
+
+
+def test_voltar_on_the_first_step_is_asked_again_not_obeyed():
+    p = configurar.Ponte()
+    c = configurar.ConsoleJanela(p)
+    ev, t, saida = _uma_pergunta(c, lambda: c.perguntar("Nome", "x"))
+    assert ev["voltar"] is False
+    p.responder(ev["id"], configurar.VOLTAR)        # a forged click
+    while len([e for e in p.eventos(0)["eventos"] if e["t"] == "pergunta"]) < 2:
+        pass
+    p.responder(2, "")
+    t.join(5)
+    assert saida["v"] == "x"
+
+
+def test_a_choice_carries_its_preselection_and_explanation():
+    p = configurar.Ponte()
+    c = configurar.ConsoleJanela(p)
+    ev, t, saida = _uma_pergunta(
+        c, lambda: c.escolher("Opção", ["a", "b"], padrao=1, explicacao="E"))
+    assert (ev["padrao"], ev["explicacao"]) == (1, "E")
+    p.responder(ev["id"], 1)
+    t.join(5)
+    assert saida["v"] == 1
+
+
+def test_a_table_is_its_own_event():
+    p = configurar.Ponte()
+    configurar.ConsoleJanela(p).tabela([("CNPJ", "1"), ("Nome", "<b>")])
+    ev = p.eventos(0)["eventos"][-1]
+    assert ev == {"t": "tabela", "linhas": [["CNPJ", "1"], ["Nome", "<b>"]]}

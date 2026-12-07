@@ -41,10 +41,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import (aliquota, auth, certificado, conexao, configuracao, credenciais,
-               conferencia, extrato, importar, inscricao, interativo,
-               nota_preview, pronto, retidas, solicitar, termo)
-from .. import perfil
+from . import (aliquota, auth, casca, certificado, conexao, configuracao,
+               credenciais, conferencia, extrato, importar, inicio, inscricao,
+               interativo, nota_preview, pronto, retidas, solicitar, termo)
+from .. import explicacoes, perfil
 from ..config import Config, aliquota_estado
 from ..core import db, ledger, retomada, solicitacoes
 
@@ -70,6 +70,10 @@ aqui. A primeira leitura acontece poucos minutos depois de o sistema ligar.</p>
 instalou o sistema.</p>
 <p><a href="/comecar">Ver o que falta configurar</a></p>
 </body></html>"""
+
+
+def inicio_fonte() -> bytes:
+    return (Path(__file__).with_name("sora.woff2")).read_bytes()
 
 
 def brl(cents: int) -> str:
@@ -175,9 +179,19 @@ def collect(conn: sqlite3.Connection, cfg: Config, days: int) -> dict:
     _, age = db.state_age_seconds(conn, db.INGEST_OK_KEY)
     danfse_since, _ = db.state_age_seconds(conn, db.DANFSE_FAILING_KEY)
 
+    # The month for Início. Same bucketing as the extrato (`created_at`), so
+    # the two pages show the same figure.
+    try:
+        n_retidas = len(retomada.retidas(conn, cfg))
+    except sqlite3.Error:
+        n_retidas = 0
+
     return {
         "ambiente": cfg.ambiente,
         "cnpj": cfg.cnpj,
+        "mes": ledger.declared_totals(conn, cfg.ambiente,
+                                      today.replace(day=1).isoformat()),
+        "retidas": n_retidas,
         "days": days,
         "window_start": window_start,
         "rows": rows,
@@ -207,98 +221,98 @@ def collect(conn: sqlite3.Connection, cfg: Config, days: int) -> dict:
 
 CSS = """
 *{box-sizing:border-box}
-body{margin:0;background:#12141a;color:#e8eaf0;font:15px/1.5 system-ui,sans-serif}
+body{margin:0;background:var(--fundo);color:var(--texto);font:16px/1.55 Sora,system-ui,sans-serif}
 main{max-width:1100px;margin:0 auto;padding:1.5rem 1rem 4rem}
 h1{font-size:1.3rem;margin:0}
-h2{font-size:1rem;margin:2rem 0 .6rem;color:#9aa0b0;font-weight:600;
+h2{font-size:1rem;margin:2rem 0 .6rem;color:var(--suave);font-weight:600;
 text-transform:uppercase;letter-spacing:.06em}
-a{color:#8ab4ff}
+a{color:var(--link)}
 .amb{padding:.7rem 1rem;border-radius:.5rem;margin:1rem 0;font-weight:600}
-.amb.producao{background:#16341f;border:1px solid #2e6b41;color:#a8e6bd}
-.amb.homologacao{background:#4a2b12;border:1px solid #a3661f;color:#ffd9a8}
+.amb.producao{background:#e7f6ec;border:1px solid #5fb37f;color:#17663a}
+.amb.homologacao{background:#fff4e0;border:1px solid #e0a040;color:#8a4b00}
 .cards{display:grid;gap:.7rem;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
-.card{background:#1b1e27;border:1px solid #2b2f3c;border-radius:.5rem;padding:.8rem 1rem}
-.card .k{color:#9aa0b0;font-size:.78rem;text-transform:uppercase;letter-spacing:.05em}
+.card{background:var(--cartao);border:1px solid var(--linha);border-radius:.5rem;padding:.8rem 1rem}
+.card .k{color:var(--suave);font-size:.78rem;text-transform:uppercase;letter-spacing:.05em}
 .card .v{font-size:1.35rem;font-weight:600;margin-top:.2rem}
-.card.warn{border-color:#a3661f}.card.warn .v{color:#ffc164}
-.card.bad{border-color:#8c2f2f}.card.bad .v{color:#ff8080}
-.card.good .v{color:#7fdca0}
-.money{background:#1b1e27;border:1px solid #2b2f3c;border-radius:.5rem;padding:1rem}
+.card.warn{border-color:#e0a040}.card.warn .v{color:#8a4b00}
+.card.bad{border-color:#d9534f}.card.bad .v{color:#a12121}
+.card.good .v{color:#17663a}
+.money{background:var(--cartao);border:1px solid var(--linha);border-radius:.5rem;padding:1rem}
 .money table{width:100%;border-collapse:collapse}
 .money td{padding:.25rem 0}.money td:last-child{text-align:right;font-variant-numeric:tabular-nums}
-.money tr.net td{border-top:1px solid #2b2f3c;padding-top:.5rem;font-weight:700;font-size:1.1rem}
+.money tr.net td{border-top:1px solid var(--linha);padding-top:.5rem;font-weight:700;font-size:1.1rem}
 .scroll{overflow-x:auto}
 table.grid{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;
 font-size:.9rem;min-width:640px}
-table.grid th{text-align:left;color:#9aa0b0;font-weight:600;padding:.4rem .6rem;
-border-bottom:1px solid #2b2f3c;white-space:nowrap}
-table.grid td{padding:.35rem .6rem;border-bottom:1px solid #23262f;white-space:nowrap}
+table.grid th{text-align:left;color:var(--suave);font-weight:600;padding:.4rem .6rem;
+border-bottom:1px solid var(--linha);white-space:nowrap}
+table.grid td{padding:.35rem .6rem;border-bottom:1px solid var(--linha);white-space:nowrap}
 table.grid td.n{text-align:right}
 .pill{display:inline-block;padding:.05rem .45rem;border-radius:1rem;font-size:.78rem}
-.pill.ok{background:#16341f;color:#a8e6bd}
-.pill.att{background:#4a2b12;color:#ffd9a8}
-.pill.no{background:#2b2f3c;color:#9aa0b0}
+.pill.ok{background:#e7f6ec;color:#17663a}
+.pill.att{background:#fff4e0;color:#8a4b00}
+.pill.no{background:var(--neutro);color:var(--suave)}
 .pill.next{background:#c88a2a;color:#221c12;font-weight:700}
-.range a{display:inline-block;padding:.25rem .7rem;border:1px solid #2b2f3c;
+.range a{display:inline-block;padding:.25rem .7rem;border:1px solid var(--linha);
 border-radius:.4rem;margin-right:.4rem;text-decoration:none}
-.range a.on{background:#2b2f3c;color:#e8eaf0}
-.note{color:#9aa0b0;font-size:.85rem;margin:.5rem 0}
-.dica{color:#9aa0b0;font-size:.78rem;line-height:1.45;margin:.55rem 0 0}
-footer{color:#9aa0b0;font-size:.8rem;margin-top:3rem;border-top:1px solid #2b2f3c;
+.range a.on{background:var(--neutro);color:var(--texto)}
+.note{color:var(--suave);font-size:.85rem;margin:.5rem 0}
+.dica{color:var(--suave);font-size:.78rem;line-height:1.45;margin:.55rem 0 0}
+footer{color:var(--suave);font-size:.8rem;margin-top:3rem;border-top:1px solid var(--linha);
 padding-top:.8rem}
-form.login{max-width:22rem;margin:15vh auto;background:#1b1e27;
-border:1px solid #2b2f3c;border-radius:.6rem;padding:1.5rem}
-form.login label{display:block;color:#9aa0b0;font-size:.8rem;
+form.login{max-width:22rem;margin:15vh auto;background:var(--cartao);
+border:1px solid var(--linha);border-radius:.6rem;padding:1.5rem}
+form.login label{display:block;color:var(--suave);font-size:.8rem;
 text-transform:uppercase;letter-spacing:.05em;margin:.9rem 0 .25rem}
 form.login input{width:100%;padding:.55rem .7rem;border-radius:.4rem;
-border:1px solid #2b2f3c;background:#12141a;color:#e8eaf0;font:inherit}
+border:1px solid var(--linha);background:var(--campo);color:var(--texto);font:inherit}
 form.login input[name=codigo]{font-variant-numeric:tabular-nums;
 letter-spacing:.3em;text-align:center}
 form.login button{width:100%;margin-top:1.2rem;padding:.6rem;border:0;
-border-radius:.4rem;background:#2f4f8c;color:#fff;font:inherit;font-weight:600;
+border-radius:.4rem;background:var(--texto);color:#fff;font:inherit;font-weight:600;
 cursor:pointer}
-.erro{background:#2a1618;border:1px solid #8c2f2f;color:#ff8080;
+.erro{background:#fdecec;border:1px solid #d9534f;color:#a12121;
 border-radius:.4rem;padding:.5rem .7rem;margin-top:1rem;font-size:.88rem}
-.okbox{background:#16341f;border:1px solid #2e6b41;color:#a8e6bd;
+.okbox{background:#e7f6ec;border:1px solid #5fb37f;color:#17663a;
 border-radius:.4rem;padding:.5rem .7rem;margin-top:1rem;font-size:.88rem}
-form.login input[type=file]{padding:.4rem;background:#12141a}
+form.login input[type=file]{padding:.4rem;background:var(--campo)}
 .sair{float:right;font-size:.8rem}
-.sair button{background:none;border:1px solid #2b2f3c;border-radius:.4rem;
-color:#9aa0b0;font:inherit;font-size:.8rem;padding:.2rem .6rem;cursor:pointer}
+.sair button{background:none;border:1px solid var(--linha);border-radius:.4rem;
+color:var(--suave);font:inherit;font-size:.8rem;padding:.2rem .6rem;cursor:pointer}
 ul.check{list-style:none;margin:0;padding:0}
-ul.check li{background:#1b1e27;border:1px solid #2b2f3c;border-radius:.5rem;
+ul.check li{background:var(--cartao);border:1px solid var(--linha);border-radius:.5rem;
 padding:.7rem .9rem;margin-bottom:.5rem}
-ul.check li.falta{border-color:#8c2f2f}
-ul.check li.proximo{border-color:#c88a2a;background:#221c12}
+ul.check li.falta{border-color:#d9534f}
+ul.check li.proximo{border-color:#c88a2a;background:#fff4e0}
 ul.check .n{font-weight:600}
-ul.check .d{display:block;color:#9aa0b0;font-size:.88rem;margin-top:.15rem}
+ul.check .d{display:block;color:var(--suave);font-size:.88rem;margin-top:.15rem}
 ul.check .num{display:inline-block;min-width:1.35rem;height:1.35rem;
-  line-height:1.35rem;text-align:center;border-radius:1rem;background:#2b2f3c;
-  color:#9aa0b0;font-size:.78rem;margin-right:.35rem}
+  line-height:1.35rem;text-align:center;border-radius:1rem;background:var(--neutro);
+  color:var(--suave);font-size:.78rem;margin-right:.35rem}
 ul.check li.proximo .num{background:#c88a2a;color:#221c12;font-weight:700}
 ul.check .ir{display:inline-block;margin-top:.5rem;padding:.3rem .7rem;
   border-radius:.4rem;background:#c88a2a;color:#221c12;font-weight:600;
   text-decoration:none}
-.aviso{background:#1b1e27;border:1px solid #a3661f;border-radius:.5rem;
+.aviso{background:var(--cartao);border:1px solid #e0a040;border-radius:.5rem;
 padding:.7rem 1rem;margin:1rem 0}
 form.login.largo{max-width:44rem;margin:4vh auto 6vh}
 form.login h2{margin:1.6rem 0 .4rem;font-size:.82rem}
 .passos{list-style:none;margin:.5rem 0 0;padding:0}
-.passos li{border-left:2px solid #2b2f3c;padding:0 0 .7rem .8rem}
+.passos li{border-left:2px solid var(--linha);padding:0 0 .7rem .8rem}
 .passos li b{display:block;font-weight:600}
-.passos li span{color:#9aa0b0;font-size:.85rem}
-.termo{max-height:20rem;overflow-y:auto;background:#12141a;
-border:1px solid #2b2f3c;border-radius:.4rem;padding:.2rem 1rem 1rem;
+.passos li span{color:var(--suave);font-size:.85rem}
+.termo{max-height:20rem;overflow-y:auto;background:var(--campo);
+border:1px solid var(--linha);border-radius:.4rem;padding:.2rem 1rem 1rem;
 margin:.6rem 0}
-.termo h2{margin:1.4rem 0 .2rem;color:#9aa0b0}
-.termo h3{font-size:.92rem;margin:1.3rem 0 .3rem;color:#e8eaf0;
+.termo h2{margin:1.4rem 0 .2rem;color:var(--suave)}
+.termo h3{font-size:.92rem;margin:1.3rem 0 .3rem;color:var(--texto);
 text-transform:none;letter-spacing:0}
-.termo p,.termo li{font-size:.88rem;color:#c3c8d4}
+.termo p,.termo li{font-size:.88rem;color:var(--texto)}
 .termo ul{padding-left:1.1rem;margin:.4rem 0}
 form.login .aceite{display:flex;gap:.6rem;align-items:flex-start;margin:1rem 0 0}
 form.login .aceite input{width:auto;margin-top:.25rem;flex:0 0 auto}
 form.login .aceite label{text-transform:none;letter-spacing:0;font-size:.9rem;
-color:#e8eaf0;margin:0}
+color:var(--texto);margin:0}
 /* A phone is 360-430 CSS px. Everything here was sized for a desktop and the
    panel is the tenant's whole view of the deployment, so it is the surface
    most likely to be opened on one. Only spacing and type scale change; no
@@ -599,7 +613,7 @@ sozinha.</p>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WashFiscal — certificado</title><style>{CSS}</style></head><body><main>
 <h1>Certificado A1</h1>
-<p class="note"><a href="/">← voltar para a auditoria</a></p>
+<p class="note"><a href="/">← voltar para o início</a></p>
 {avisos}
 <h2>Instalado</h2>
 {estado}
@@ -655,7 +669,7 @@ apenas declarando um número errado.</p>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WashFiscal — alíquota</title><style>{CSS}</style></head><body><main>
 <h1>Alíquota declarada</h1>
-<p class="note"><a href="/">← voltar para a auditoria</a> ·
+<p class="note"><a href="/">← voltar para o início</a> ·
 <a href="/emissao">ver uma nota de exemplo</a></p>
 {avisos}
 {aviso}
@@ -821,7 +835,7 @@ def render_comecar(d: dict) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WashFiscal — começar</title><style>{CSS}</style></head><body><main>
 <h1>Começar</h1>
-<p class="note"><a href="/">← voltar para a auditoria</a></p>
+<p class="note"><a href="/">← voltar para o início</a></p>
 {topo}
 <h2>Configuração</h2>
 {_check_lista(p["itens"], pronto.ITENS_CONFIGURACAO, defeito=True,
@@ -853,24 +867,8 @@ def render(d: dict, logged_in: bool = False) -> str:
         cut = (f'<p class="note">Emissão automática começou em '
                f'{d["emit_since"]}. Vendas anteriores a essa data foram '
                'declaradas à mão e nunca são faturadas por este sistema.</p>')
-    sair = ('<form class="sair" method="post" action="/sair">'
-            '<button type="submit">sair</button></form>' if logged_in else "")
-    # Only when a login is configured, because that is also the only case in
-    # which the route exists (do_GET) — a dead link on the operator's own page
-    # is a support call.
-    # The extrato leads, and is the only one phrased as a document rather than
-    # a setting: it is the page the tenant opens for their accountant, and the
-    # others are ones they visit twice a year.
-    emissao = ('<p class="note"><a href="/extrato">Extrato mensal →</a> · '
-               '<a href="/conferencia">Conferência diária →</a> · '
-               '<a href="/retidas">Vendas retidas →</a> · '
-               '<a href="/identificar">Identificar cliente →</a> · '
-               '<a href="/cancelar">Nota cancelada à mão →</a> · '
-               '<a href="/emissao">Ver como suas notas são '
-               'emitidas →</a> · <a href="/configuracao">Configuração →</a> · '
-               '<a href="/credenciais">Credenciais →</a> · '
-               '<a href="/comecar">Começar →</a></p>'
-               if logged_in else "")
+    # Navigation (the links that used to sit here, and the "sair" button)
+    # is the menu's now: every logged-in page wears it (casca.py).
     # An incomplete checklist is said once, at the top, and only when it is
     # true — the audit numbers below are still correct and still worth reading,
     # so this points at /comecar rather than replacing the page. Counted over
@@ -910,10 +908,9 @@ def render(d: dict, logged_in: bool = False) -> str:
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WashFiscal — auditoria</title><style>{CSS}</style></head><body><main>
-{sair}<h1>Auditoria fiscal</h1>
+<h1>Detalhes técnicos</h1>
 <p class="note">CNPJ {html.escape(d['cnpj'])} · gerado agora, direto do banco</p>
 {banner}
-{emissao}
 {sem_2fa}
 {incompleto}
 <h2>Situação</h2>
@@ -1029,8 +1026,21 @@ class _Handler(BaseHTTPRequestHandler):
                 return reported[:64]   # bounded: it is an unvalidated header
         return self.client_address[0] if self.client_address else "?"
 
+    # The path the menu marks as open, set only once the visitor is known to
+    # be logged in (or the login is waived). None = the page goes out with the
+    # colours and the ambiente strip but no menu (casca.py).
+    _menu: str | None = None
+    _pendentes: int = 0
+
     def do_GET(self) -> None:  # noqa: N802 - stdlib signature
         url = urlparse(self.path)
+        self._menu = None
+        if url.path == "/fonte":
+            # The panel's typeface, the same file the portal serves. Public:
+            # the login page uses it too, and it carries nothing.
+            self._respond(200, inicio_fonte(), "font/woff2",
+                          [("Cache-Control", "public, max-age=604800")])
+            return
         if self.inscricao is not None:
             self._inscricao_get(url)
             return
@@ -1049,6 +1059,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # the operator can type into beats a modal they cannot style.
                 self._redirect("/entrar")
                 return
+            self._menu = url.path
             if url.path == "/certificado":
                 self._respond(200, self._cert_page().encode(),
                               "text/html; charset=utf-8")
@@ -1105,7 +1116,15 @@ class _Handler(BaseHTTPRequestHandler):
             if url.path in ("/conferencia", "/conferencia.csv"):
                 self._conferencia(url)
                 return
-        if url.path not in ("/", "/index.html"):
+        if not self.creds.configured:
+            self._menu = url.path      # `--sem-login`: loopback only
+        if url.path == "/ajuda":
+            self._respond(200, inicio.render_ajuda(
+                CSS, list(explicacoes.EXPLICACOES.items())).encode(),
+                "text/html; charset=utf-8")
+            return
+        if url.path not in ("/", "/index.html", "/saude", "/vendas",
+                            "/pendencias"):
             self._respond(404, b"nao encontrado", "text/plain; charset=utf-8")
             return
         try:
@@ -1129,10 +1148,24 @@ class _Handler(BaseHTTPRequestHandler):
             return
         conn.row_factory = sqlite3.Row
         try:
-            body = render(collect(conn, self.cfg, days),
-                          logged_in=self.creds.configured).encode()
+            d = collect(conn, self.cfg, days)
         finally:
             conn.close()
+        self._pendentes = d.get("retidas", 0)
+        if url.path == "/saude":
+            body = render(d, logged_in=self.creds.configured).encode()
+        elif url.path == "/vendas":
+            janelas = " ".join(
+                f'<a class="{"on" if w == d["days"] else ""}" '
+                f'href="?dias={w}">{w} dias</a>' for w in WINDOWS)
+            body = inicio.render_vendas(
+                d, CSS, _day_table(d), _pendencias(d), janelas,
+                _money(d)).encode()
+        elif url.path == "/pendencias":
+            body = inicio.render_pendencias(d, CSS).encode()
+        else:
+            body = inicio.render(d, CSS, CERT_WARN_DAYS, CERT_ALARM_DAYS,
+                                 STALE_INGEST_SECONDS).encode()
         log.info("audit view rendered in %.1f ms (%d dias)",
                  1000 * (time.perf_counter() - started), days)
         self._respond(200, body, "text/html; charset=utf-8")
@@ -1270,6 +1303,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.creds.configured or path not in known:
             self._respond(404, b"nao encontrado", "text/plain; charset=utf-8")
             return
+        self._menu = path if self._user() else None
         if path.startswith("/certificado"):
             if not self._user():
                 self._redirect("/entrar")
@@ -2238,6 +2272,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _respond(self, code: int, body: bytes, ctype: str,
                  extra: list[tuple[str, str]] | None = None) -> None:
+        if ctype.startswith("text/html") and body:
+            # Every page in the one frame (casca.py): colours and the
+            # ambiente strip always, the menu only behind the login.
+            body = casca.vestir(body.decode("utf-8"), self.cfg,
+                                getattr(self, "_menu", None),
+                                getattr(self, "_pendentes", 0),
+                                sair=self.creds.configured).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -2258,6 +2299,7 @@ class _Handler(BaseHTTPRequestHandler):
         # script still does not. Everything else stays 'none'.
         self.send_header("Content-Security-Policy",
                          "default-src 'none'; style-src 'unsafe-inline'; "
+                         "font-src 'self'; "
                          f"script-src {interativo.SCRIPT_HASH}; "
                          "form-action 'self'; object-src 'none'; "
                          "base-uri 'none'; frame-ancestors 'none'")

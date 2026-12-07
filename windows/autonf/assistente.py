@@ -41,17 +41,49 @@ class Abortar(Exception):
     """Stop the wizard. The message is for him, in his words."""
 
 
+class Voltar(Exception):
+    """He asked to go back one step (plano-0.1.5 §1.3). Raised by a console
+    question; `Assistente.rodar` re-runs the step before. Nothing has been
+    written by then (§5.5), so going back never has anything to undo."""
+
+
+VOLTAR = "<"
+
+
 # --- the console ------------------------------------------------------------
 
 class Console:
-    """Real terminal. Tests replace it with `Roteiro`."""
+    """Real terminal. Tests replace it with `Roteiro`.
+
+    `pode_voltar` is set by `Assistente.rodar`: true on every step after the
+    first. Typing `<` then goes back one step; typing `?` on a question that
+    has an explanation prints it (`washfiscal.explicacoes`).
+    """
+    pode_voltar = False
 
     def mostrar(self, texto: str = "") -> None:
         print(texto)
 
-    def perguntar(self, rotulo: str, padrao: str = "") -> str:
+    def tabela(self, linhas: list[tuple[str, str]]) -> None:
+        largura = max((len(k) for k, _ in linhas), default=0)
+        self.mostrar("\n".join(f"  {k.ljust(largura)}  {v}" for k, v in linhas)
+                     + "\n")
+
+    def _ler(self, prompt: str, explicacao: str = "") -> str:
+        while True:
+            r = input(prompt).strip()
+            if r == VOLTAR and self.pode_voltar:
+                raise Voltar()
+            if r == "?" and explicacao:
+                self.mostrar("\n" + explicacao + "\n")
+                continue
+            return r
+
+    def perguntar(self, rotulo: str, padrao: str = "",
+                  explicacao: str = "") -> str:
         sufixo = f" [{padrao}]" if padrao else ""
-        resposta = input(f"{rotulo}{sufixo}: ").strip()
+        dica = " (? explica)" if explicacao else ""
+        resposta = self._ler(f"{rotulo}{dica}{sufixo}: ", explicacao)
         return resposta or padrao
 
     def senha(self, rotulo: str) -> str:
@@ -60,7 +92,7 @@ class Console:
     def confirmar(self, pergunta: str, padrao: bool = False) -> bool:
         opcoes = "S/n" if padrao else "s/N"
         while True:
-            r = input(f"{pergunta} [{opcoes}]: ").strip().casefold()
+            r = self._ler(f"{pergunta} [{opcoes}]: ").casefold()
             if not r:
                 return padrao
             if r in ("s", "sim"):
@@ -68,11 +100,17 @@ class Console:
             if r in ("n", "nao", "não"):
                 return False
 
-    def escolher(self, rotulo: str, opcoes: list[str]) -> int:
+    def escolher(self, rotulo: str, opcoes: list[str],
+                 padrao: int | None = None, explicacao: str = "") -> int:
         for i, o in enumerate(opcoes, 1):
             print(f"  {i}. {o}")
+        sufixo = f" [{padrao + 1}]" if padrao is not None else ""
+        dica = " (? explica)" if explicacao else ""
         while True:
-            r = input(f"{rotulo} (1-{len(opcoes)}): ").strip()
+            r = self._ler(f"{rotulo}{dica} (1-{len(opcoes)}){sufixo}: ",
+                          explicacao)
+            if not r and padrao is not None:
+                return padrao
             if r.isdigit() and 1 <= int(r) <= len(opcoes):
                 return int(r) - 1
 
@@ -136,6 +174,25 @@ class Plano:
     totp: str = ""
 
 
+PASSOS = ("certificado", "empresa", "regras", "erp", "serie", "portal",
+          "termo", "login")
+
+# What the review screen offers to correct, and what each one re-asks. A new
+# certificate can be another CNPJ, so the company, the rules read from its
+# nota and the série chosen against that nota are all asked again.
+CORRIGIVEIS = (("certificado", "certificado e empresa"),
+               ("regras", "regras fiscais e alíquota"),
+               ("erp", "loja VendPago"),
+               ("serie", "série das notas"),
+               ("portal", "página do cliente, cores e logotipo"),
+               ("termo", "termo"),
+               ("login", "login e autenticador"))
+DEPENDENTES = {
+    "certificado": ("certificado", "empresa", "regras", "serie"),
+    "regras": ("regras", "serie"),
+}
+
+
 def _so_texto(fragmento_html: str) -> str:
     """The termo is HTML (it is a panel page); the console gets its words."""
     t = re.sub(r"<(h2|h3)>", "\n\n", fragmento_html)
@@ -165,6 +222,32 @@ def _amostra(t) -> str:
             f"página {NORMAL}")
 
 
+def _explicacao(nome: str) -> str:
+    """The engine's text for a field's "?", or nothing if it has none."""
+    try:
+        from washfiscal import explicacoes
+    except ImportError:          # an engine older than 2026.12.7
+        return ""
+    return explicacoes.texto(nome) if explicacoes.de(nome) else ""
+
+
+# The values the engine really fills in (washfiscal core/emission.py): the
+# payment brand, an empty selection, the ISO date, no payer when anonymous.
+_AMOSTRA = {"product": "Pix", "selection": "", "paid_at": "2026-12-07",
+            "payer": "", "date": "2026-12-07"}
+
+
+def _exemplo(modelo: str) -> str:
+    """A description template with made-up sale data, for him to see."""
+    class _Vazio(dict):
+        def __missing__(self, k):
+            return ""
+    try:
+        return modelo.format_map(_Vazio(_AMOSTRA))
+    except (ValueError, IndexError):
+        return modelo
+
+
 def _brl(cents: int) -> str:
     inteiro, c = divmod(abs(cents), 100)
     return f"R$ {inteiro:,}".replace(",", ".") + f",{c:02d}"
@@ -183,6 +266,7 @@ class Assistente:
         self._hoje = hoje or date.today()
         self._instalar_servico = instalar_servico
         self._tmp: Path | None = None
+        self._pfx_gravado: bytes = b""
         self._env_antes: dict[str, str] | None = None
 
     # -- staging: a washfiscal Config that lives in a temp folder -------------
@@ -203,8 +287,11 @@ class Assistente:
                 segredo.restringir(self._tmp)
             self._env_antes = dict(os.environ)
         pfx = self._tmp / "a1.pfx"
-        if self.p.pfx and not pfx.exists():
+        if self.p.pfx and self._pfx_gravado != self.p.pfx:
+            # Compared with what was staged, not with the file: going back
+            # to step 1 and picking another A1 must replace the staged one.
             segredo.gravar(pfx, self.p.pfx)
+            self._pfx_gravado = self.p.pfx
         env = {
             "WASHFISCAL_DATA_DIR": str(self._tmp / "dados"),
             "WASHFISCAL_LOG_DIR": "",
@@ -238,6 +325,7 @@ class Assistente:
         if self._tmp is not None:
             shutil.rmtree(self._tmp, ignore_errors=True)
             self._tmp = None
+            self._pfx_gravado = b""
 
     # -- the steps -------------------------------------------------------------
 
@@ -301,9 +389,9 @@ class Assistente:
             self.p.pfx, self.p.pfx_senha = bruto, senha
             self.p.titular, self.p.cnpj = info.titular, info.cnpj
             self.p.validade = f"{info.expires.date():%d/%m/%Y}"
-            self.c.mostrar(f"\n  Titular: {info.titular}\n  CNPJ: {info.cnpj}\n"
-                           f"  Válido até {self.p.validade} "
-                           f"({info.days_left} dias)\n")
+            self.c.tabela([("Titular", info.titular), ("CNPJ", info.cnpj),
+                           ("Válido até", f"{self.p.validade} "
+                                          f"({info.days_left} dias)")])
             if info.days_left < 30:
                 self.c.mostrar(f"{VERMELHO}Atenção: vence em {info.days_left} "
                                f"dias. Sem certificado válido nenhuma nota é "
@@ -319,15 +407,16 @@ class Assistente:
                 "Não consegui consultar o CNPJ na base pública da Receita "
                 f"agora ({exc}). Verifique a internet e tente de novo em "
                 "alguns minutos.")
-        self.c.mostrar(
-            "É isto que a base pública da Receita diz sobre o CNPJ do "
-            "certificado:\n"
-            f"  Razão social: {e.razao_social}\n"
-            f"  Nome fantasia: {e.nome_fantasia or '-'}\n"
-            f"  Município: {e.municipio}/{e.uf} (IBGE {e.cod_municipio})\n"
-            f"  Endereço: {e.endereco or '-'}\n"
-            f"  Simples Nacional: "
-            f"{ {True: 'optante', False: 'NÃO optante', None: 'não informado'}[e.simples] }\n")
+        self.c.mostrar("É isto que a base pública da Receita diz sobre o CNPJ "
+                       "do certificado:")
+        self.c.tabela([
+            ("Razão social", e.razao_social),
+            ("Nome fantasia", e.nome_fantasia or "-"),
+            ("Município", f"{e.municipio}/{e.uf} (IBGE {e.cod_municipio})"),
+            ("Endereço", e.endereco or "-"),
+            ("Simples Nacional", {True: "optante", False: "NÃO optante",
+                                  None: "não informado"}[e.simples]),
+        ])
         if e.uf in cnpj_mod.FUSO_DIFERENTE:
             raise Abortar(
                 f"Sua empresa fica em {e.uf}, num fuso horário diferente do de "
@@ -380,7 +469,6 @@ class Assistente:
         self.p.chave = proposta.chave
         self.p.nota_resumo = proposta.resumo()
         self.p.nota_serie = proposta.serie
-        self.c.mostrar(f"\nÉ isto que {proposta.resumo()} diz:")
         valores: dict[str, str] = {}
         for campo in perfil.FISCAL.campos:
             # Only the allowlist the import reads (importar rule 2); the
@@ -388,37 +476,47 @@ class Assistente:
             if campo.nome not in dict(importar.CAMPOS):
                 continue
             atual = proposta.campos.get(campo.nome, "")
-            self.c.mostrar(f"\n  {campo.rotulo}: {atual or '(não veio na nota)'}"
-                           f"\n    {campo.ajuda}")
+            if campo.opcoes:
+                valores[campo.nome] = self._opcao(campo, atual,
+                                                  proposta.resumo())
+                continue
+            self.c.mostrar(
+                f"{campo.rotulo}\n\n{proposta.resumo()} diz: "
+                f"{atual or '(não veio na nota)'}\n{campo.ajuda}")
             while True:
-                valor = self.c.perguntar("  Confirme ou corrija", atual)
+                valor = self.c.perguntar("Confirme ou corrija", atual,
+                                         explicacao=_explicacao(campo.nome))
                 try:
                     valores[campo.nome] = perfil.FISCAL.validar(
                         campo.nome, valor, "homologacao")
                     break
                 except perfil.PerfilInvalido as exc:
-                    self.c.mostrar(f"  {exc}")
+                    self.c.mostrar(f"{VERMELHO}{exc}{NORMAL}")
         # The descrições are never copied from his nota (importar rule: a nota
         # carries one rendered instance, and a template copied from it would
         # freeze that date onto every future nota). The proposal is
         # washfiscal's own default wording, which he confirms or rewrites.
         padrao = self._cfg()
-        self.c.mostrar(
-            "\n  Agora o texto que vai na descrição de cada nota. Os campos entre "
-            "chaves são preenchidos pelo sistema: {product} o produto, "
-            "{paid_at} data e hora da venda, {date} a data da recarga.")
         for nome, sugestao in (("descricao_servico", padrao.descricao_servico),
                                ("descricao_recarga", padrao.descricao_recarga)):
             campo = perfil.FISCAL.por_nome[nome]
-            self.c.mostrar(f"\n  {campo.rotulo}\n    {campo.ajuda}")
+            self.c.mostrar(
+                f"{campo.rotulo}\n\nO texto que vai na descrição de cada nota. "
+                "Os campos entre chaves são preenchidos pelo sistema: "
+                "{product} a forma de pagamento (Pix, cartão), {paid_at} a "
+                "data da venda, {date} a data da recarga.\n\nCom o texto sugerido, uma nota sai "
+                f"assim: {_exemplo(sugestao)}")
             while True:
-                valor = self.c.perguntar("  Confirme ou corrija", sugestao)
+                valor = self.c.perguntar("Confirme ou corrija", sugestao,
+                                         explicacao=_explicacao(nome))
                 try:
                     valores[nome] = perfil.FISCAL.validar(nome, valor,
                                                           "homologacao")
                     break
                 except perfil.PerfilInvalido as exc:
-                    self.c.mostrar(f"  {exc}")
+                    self.c.mostrar(f"{VERMELHO}{exc}{NORMAL}")
+            if valores[nome] != sugestao:
+                self.c.mostrar(f"Vai sair assim: {_exemplo(valores[nome])}")
         if "cod_trib_nacional" not in valores or not valores["cod_trib_nacional"]:
             raise Abortar("Sem o código de tributação nacional nenhuma nota "
                           "pode ser montada.")
@@ -431,7 +529,7 @@ class Assistente:
                 f"optante; confirme isso com o seu contador.{NORMAL}")
         self.p.fiscal = valores
 
-        self.c.mostrar(f"\n  Alíquota do Simples na nota: "
+        self.c.mostrar(f"Alíquota do Simples\n\n{proposta.resumo()} diz: "
                        f"{proposta.aliquota or '(não veio)'}%")
         if proposta.aliquota_zero:
             self.c.mostrar(
@@ -441,7 +539,8 @@ class Assistente:
         sugestao = "" if proposta.aliquota_zero else proposta.aliquota
         while True:
             bruto = self.c.perguntar(
-                "  Alíquota atual do Simples, em % (a do seu contador)", sugestao)
+                "Alíquota atual do Simples, em % (a do seu contador)", sugestao,
+                explicacao=_explicacao("aliquota_sn"))
             try:
                 self.p.aliquota = parse_aliquota(bruto, "a alíquota")
                 break
@@ -450,6 +549,35 @@ class Assistente:
         self.c.mostrar(
             "  Ela fica só como ponto de partida: a confirmação de verdade é na "
             "página Alíquota do painel, que vale por 90 dias.\n")
+
+    def _opcao(self, campo, atual: str, de_onde: str) -> str:
+        """A field with fixed options, asked as a list (plano-0.1.5 §1.1).
+
+        Full sentences, never bare numbers. What his nota says is preselected
+        and marked as such; with nothing on the nota nothing is preselected,
+        because picking a tax option for him is not ours to do (§8.4).
+        """
+        if campo.nome == "reg_ap_trib_sn":
+            self.c.mostrar(
+                "Como o seu Simples recolhe os impostos\n\n"
+                "Este sistema é só para empresas do Simples Nacional (ME/EPP), "
+                "e a Receita diz que a sua é optante. As três opções abaixo "
+                "são todas dentro do Simples: dizem se os tributos federais e "
+                "o ISS são pagos pela guia do Simples (DAS) ou por fora dela.\n"
+                "Se não souber, mantenha o que veio da sua nota e confirme com "
+                "o contador.")
+        else:
+            self.c.mostrar(f"{campo.rotulo}\n\n{campo.ajuda}")
+        codigos = [c for c, _ in campo.opcoes]
+        padrao = codigos.index(atual) if atual in codigos else None
+        textos = [d + (" (é o que a sua nota diz)" if i == padrao else "")
+                  for i, (_c, d) in enumerate(campo.opcoes)]
+        if padrao is None:
+            self.c.mostrar(f"{de_onde} não informa este campo. Escolha com o "
+                           "seu contador.")
+        i = self.c.escolher("Escolha uma opção", textos, padrao=padrao,
+                            explicacao=_explicacao(campo.nome))
+        return codigos[i]
 
     def erp(self) -> None:
         from washfiscal.ingest import erp as erp_mod
@@ -527,7 +655,8 @@ class Assistente:
         serie = "1"
         if outra:
             while True:
-                serie = self.c.perguntar("Série desta lavanderia (2 a 899)", "2")
+                serie = self.c.perguntar("Série desta lavanderia (2 a 899)", "2",
+                                         explicacao=_explicacao("serie"))
                 if serie.isdigit() and 2 <= int(serie) <= 899:
                     break
         if self.p.nota_serie and self.p.nota_serie.lstrip("0") == serie:
@@ -538,7 +667,8 @@ class Assistente:
                 "emitir até alguém resolver.")
             while True:
                 serie = self.c.perguntar("Escolha outra série para o sistema "
-                                         "(1 a 899)")
+                                         "(1 a 899)",
+                                         explicacao=_explicacao("serie"))
                 if (serie.isdigit() and 1 <= int(serie) <= 899
                         and serie != self.p.nota_serie.lstrip("0")):
                     break
@@ -672,24 +802,43 @@ class Assistente:
                            "certo e digite o código atual.")
         self.p.totp = segredo_totp
 
-    def resumo(self) -> bool:
+    def resumo(self) -> str:
+        """Every answer, each one correctable, before anything is written.
+
+        Returns "instalar", "cancelar" or the name of the step to redo.
+        """
+        from washfiscal import perfil
         p, e = self.p, self.p.empresa
         self.c.mostrar(f"\n{NEGRITO}Confira antes de instalar{NORMAL}")
-        self.c.mostrar(
-            f"  Empresa: {e.razao_social}, CNPJ {p.cnpj}\n"
-            f"  Município: {e.municipio}/{e.uf} (IBGE {e.cod_municipio})\n"
-            f"  Certificado: {p.titular}, válido até {p.validade}\n"
-            f"  Loja VendPago: {p.unidade_nome} (lido: {p.leitura})\n"
-            f"  Regras ({p.nota_resumo}): "
-            + ", ".join(f"{k}={v}" for k, v in p.fiscal.items()) + "\n"
-            f"  Alíquota de partida: {p.aliquota}% (confirmar no painel)\n"
-            f"  Série das notas: {p.serie}\n"
-            f"  Logotipo: {'o da empresa' if p.logo else 'genérico'}\n"
-            f"  Termo: {'aceito' if p.termo_aceito else 'não aceito'}\n"
-            f"  Login: {p.usuario}, autenticador "
-            f"{'configurado' if p.totp else 'NÃO configurado'}\n"
-            f"  Ambiente: HOMOLOGAÇÃO (nenhuma nota de verdade é emitida)\n")
-        return self.c.confirmar("Instalar e começar a homologação?", False)
+        regras = []
+        for nome, valor in p.fiscal.items():
+            campo = perfil.FISCAL.por_nome[nome]
+            if campo.opcoes:
+                valor = dict(campo.opcoes).get(valor, valor)
+            regras.append((campo.rotulo, valor or "(em branco)"))
+        self.c.tabela([
+            ("Empresa", f"{e.razao_social}, CNPJ {p.cnpj}"),
+            ("Município", f"{e.municipio}/{e.uf} (IBGE {e.cod_municipio})"),
+            ("Certificado", f"{p.titular}, válido até {p.validade}"),
+            ("Nota de referência", p.nota_resumo),
+            *regras,
+            ("Alíquota de partida", f"{p.aliquota}% (confirmar no painel)"),
+            ("Loja VendPago", f"{p.unidade_nome} (lido: {p.leitura})"),
+            ("Série das notas", p.serie),
+            ("Página do cliente", p.portal.get("empresa_nome", "")),
+            ("Logotipo", "o da empresa" if p.logo else "genérico"),
+            ("Termo", "aceito" if p.termo_aceito else "não aceito"),
+            ("Login", f"{p.usuario}, autenticador "
+                      f"{'configurado' if p.totp else 'NÃO configurado'}"),
+            ("Ambiente", "HOMOLOGAÇÃO (nenhuma nota de verdade é emitida)"),
+        ])
+        acoes = [("instalar", "Está tudo certo: instalar e começar a "
+                              "homologação"),
+                 *((nome, f"Corrigir: {rotulo}")
+                   for nome, rotulo in CORRIGIVEIS),
+                 ("cancelar", "Cancelar a instalação (nada é gravado)")]
+        i = self.c.escolher("O que fazer", [t for _, t in acoes])
+        return acoes[i][0]
 
     # -- the one step that writes ------------------------------------------------
 
@@ -769,19 +918,41 @@ class Assistente:
         finally:
             self.p.pfx_senha = self.p.erp_senha = ""
 
+    def _passos(self) -> None:
+        """The steps in order, with Voltar (plano-0.1.5 §1.3)."""
+        i = 0
+        while i < len(PASSOS):
+            self.c.pode_voltar = i > 0
+            try:
+                getattr(self, PASSOS[i])()
+                i += 1
+            except Voltar:
+                i -= 1
+        self.c.pode_voltar = False
+
+    def _corrigir(self, passo: str) -> None:
+        """Redo one step and the ones that read it, then back to the review.
+        Voltar here returns to the review: there is no "previous" step."""
+        self.c.pode_voltar = True
+        try:
+            for p in DEPENDENTES.get(passo, (passo,)):
+                getattr(self, p)()
+        except Voltar:
+            pass
+        finally:
+            self.c.pode_voltar = False
+
     def rodar(self) -> int:
         try:
             self.boas_vindas()
-            self.certificado()
-            self.empresa()
-            self.regras()
-            self.erp()
-            self.serie()
-            self.portal()
-            self.termo()
-            self.login()
-            if not self.resumo():
-                raise Abortar("Instalação cancelada. Nada foi gravado.")
+            self._passos()
+            while True:
+                acao = self.resumo()
+                if acao == "instalar":
+                    break
+                if acao == "cancelar":
+                    raise Abortar("Instalação cancelada. Nada foi gravado.")
+                self._corrigir(acao)
             self.aplicar()
         except Abortar as exc:
             self.c.mostrar(f"\n{VERMELHO}{exc}{NORMAL}")

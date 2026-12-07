@@ -322,7 +322,7 @@ autoriza.</div>
 <title>WashFiscal — configuração</title>
 <style>{css}{nota_preview.EXTRA_CSS}{importar.EXTRA_CSS}{EXTRA_CSS}</style></head><body><main>
 <h1>Configuração</h1>
-<p class="note"><a href="/">← voltar para a auditoria</a> ·
+<p class="note"><a href="/">← voltar para o início</a> ·
 <a href="/emissao">ver como as notas saem hoje</a> ·
 <a href="/aliquota">alíquota</a> · <a href="/credenciais">credenciais</a></p>
 {banner}

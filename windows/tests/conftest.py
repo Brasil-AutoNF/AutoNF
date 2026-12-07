@@ -114,8 +114,15 @@ class FakeERP:
         return [venda(i) for i in range(self.vendas_por_dia)]
 
 
+VOLTAR = object()      # an answer that presses "Voltar"
+
+
 class Roteiro:
-    """A scripted console: answers in order, everything said recorded."""
+    """A scripted console: answers in order, everything said recorded.
+
+    An answer of `VOLTAR` goes back one step, as the window's button does.
+    """
+    pode_voltar = False
 
     def __init__(self, respostas, arquivo: Path | None = None,
                  logos: list[Path] | None = None):
@@ -123,18 +130,29 @@ class Roteiro:
         self._logos = list(logos or [])
         self.dito: list[str] = []
         self.perguntas: list[str] = []
+        self.explicacoes: list[str] = []
         self._arquivo = arquivo
 
     def _proxima(self, rotulo):
         self.perguntas.append(rotulo)
         if not self.respostas:
             raise AssertionError(f"roteiro acabou em: {rotulo!r}")
-        return self.respostas.pop(0)
+        r = self.respostas.pop(0)
+        if r is VOLTAR:
+            from autonf.assistente import Voltar
+            assert self.pode_voltar, f"Voltar oferecido onde não pode: {rotulo!r}"
+            raise Voltar()
+        return r
 
     def mostrar(self, texto=""):
         self.dito.append(texto)
 
-    def perguntar(self, rotulo, padrao=""):
+    def tabela(self, linhas):
+        self.dito.append("\n".join(f"{k}: {v}" for k, v in linhas))
+
+    def perguntar(self, rotulo, padrao="", explicacao=""):
+        if explicacao:
+            self.explicacoes.append(rotulo)
         r = self._proxima(rotulo)
         return padrao if r is None else r
 
@@ -148,9 +166,12 @@ class Roteiro:
     def qr(self, uri):
         self.dito.append(f"[QR {uri}]")
 
-    def escolher(self, rotulo, opcoes):
+    def escolher(self, rotulo, opcoes, padrao=None, explicacao=""):
         self.dito.append(" | ".join(opcoes))
-        return self._proxima(rotulo)
+        if explicacao:
+            self.explicacoes.append(rotulo)
+        r = self._proxima(rotulo)
+        return padrao if r is None else r
 
     def arquivo(self, rotulo, tipos=None):
         self.perguntas.append(rotulo)

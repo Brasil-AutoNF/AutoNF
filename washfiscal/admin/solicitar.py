@@ -129,7 +129,7 @@ def render_identificar(cfg: Config, erro: str = "", ok: str = "",
     f = form or {}
     return _page("identificar cliente", f"""
 <h1>Identificar um cliente na nota</h1>
-<p class="note"><a href="/">← voltar para a auditoria</a> ·
+<p class="note"><a href="/">← voltar para o início</a> ·
 <a href="/cancelar">registrar nota cancelada à mão</a></p>
 {_avisos(erro, ok)}
 <div class="erro"><strong>Só preencha esta página a pedido do cliente.</strong>
@@ -176,7 +176,7 @@ def render_cancelar(cfg: Config, erro: str = "", ok: str = "",
         f'{_TIPO_ROTULO[t]}</option>' for t in ledger.EVENTO_TIPOS)
     return _page("nota cancelada à mão", f"""
 <h1>Registrar nota cancelada ou substituída</h1>
-<p class="note"><a href="/">← voltar para a auditoria</a> ·
+<p class="note"><a href="/">← voltar para o início</a> ·
 <a href="/identificar">identificar um cliente</a></p>
 {_avisos(erro, ok)}
 <div class="erro"><strong>Esta página não cancela nada.</strong>

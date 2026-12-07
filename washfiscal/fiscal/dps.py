@@ -160,6 +160,13 @@ def build_dps_xml(data: DpsData) -> etree._Element:
             raise ValueError("Tomador requires cnpj or cpf")
         el(toma, "xNome", data.tomador.nome)
 
+    if nt009:
+        # 0 = the one who receives the service is the buyer on the nota (or,
+        # with no tomador, the anonymous buyer). Mandatory from the produção
+        # restrita XSD of 24/11/2026, right before serv; 0 forbids the `dest`
+        # group (E0908), 1 would require it (E0910). Operator, 2026-12-07.
+        el(inf, "indDest", "0")
+
     serv = el(inf, "serv")
     loc = el(serv, "locPrest")
     el(loc, "cLocPrestacao", data.cod_municipio_prestacao or data.cod_municipio)

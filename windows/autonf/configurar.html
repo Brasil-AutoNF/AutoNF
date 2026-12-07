@@ -63,6 +63,25 @@
   .fim { margin-top: 20px; padding: 18px 20px; border-radius: 8px; max-width: 70ch; }
   .fim.ok { background: #ecfdf5; border: 1px solid #10b981; }
   .fim.falha { background: #fef2f2; border: 1px solid #f87171; }
+  .msg + .msg { margin-top: 4px; }
+  table.dados { border-collapse: collapse; margin: 4px 0 14px; max-width: 70ch;
+                width: 100%; font-size: 14.5px; }
+  table.dados th { text-align: left; font-weight: 600; color: var(--suave);
+                   padding: 6px 14px 6px 0; vertical-align: top; width: 34%; }
+  table.dados td { padding: 6px 0; border-bottom: 1px solid var(--borda); }
+  table.dados th { border-bottom: 1px solid var(--borda); }
+  .rot-linha { display: flex; gap: 10px; align-items: flex-start;
+               justify-content: space-between; }
+  button.ajuda { padding: 2px 0; width: 30px; height: 30px; border-radius: 50%;
+                 font-weight: 700; flex: none; }
+  .explicacao { white-space: pre-wrap; background: #fffbeb; border: 1px solid #f59e0b;
+                border-radius: 6px; padding: 10px 12px; margin: 0 0 12px;
+                font-size: 14px; }
+  .opcao { padding: 10px 12px; border: 1px solid var(--borda); border-radius: 6px;
+           margin-bottom: 8px; cursor: pointer; }
+  .opcao input { margin-top: 3px; }
+  button { min-height: 40px; }
+  button.voltar { margin-left: auto; }
   @media (max-width: 680px) { nav { display: none; } main { padding: 20px; } }
 </style>
 </head>
@@ -95,10 +114,18 @@ function el(tag, attrs, ...filhos) {
 function ocupado(sim) { $("ocupado").style.display = sim ? "flex" : "none"; }
 
 function novaEtapa(ev) {
+  // Voltar and "Corrigir" visit a step again: mark it, never list it twice.
   const lista = $("etapas");
-  for (const li of lista.children) { li.classList.remove("atual"); li.classList.add("feita"); }
-  lista.append(el("li", {class: "atual", "data-n": ev.n},
-                  el("span", {class: "n"}, String(ev.n)), ev.titulo));
+  let existe = null;
+  for (const li of lista.children) {
+    const n = parseInt(li.dataset.n, 10);
+    li.classList.remove("atual");
+    li.classList.toggle("feita", n < ev.n || (n > ev.n && li.classList.contains("feita")));
+    if (n === ev.n) existe = li;
+  }
+  if (existe) existe.classList.add("atual");
+  else lista.append(el("li", {class: "atual", "data-n": ev.n},
+                       el("span", {class: "n"}, String(ev.n)), ev.titulo));
   $("titulo").textContent = ev.titulo;
   $("msgs").replaceChildren();
   document.querySelector("main").scrollTop = 0;
@@ -111,11 +138,21 @@ function mensagem(ev) {
   $("msgs").append(d);
 }
 
+function tabela(ev) {
+  const t = el("table", {class: "dados"});
+  for (const [k, v] of ev.linhas) t.append(el("tr", {}, el("th", {}, k), el("td", {}, v)));
+  $("msgs").append(t);
+}
+
 function responder(valor) {
   if (!perguntaAtual) return;
   const id = perguntaAtual;
   perguntaAtual = null;
   $("pergunta").replaceChildren();
+  // One decision per screen: what was shown for this question goes with it.
+  // Anything the wizard says next (a refusal, the next question's context)
+  // starts a clean screen.
+  $("msgs").replaceChildren();
   ocupado(true);
   api.responder(id, valor);
 }
@@ -125,31 +162,47 @@ function pergunta(ev) {
   ocupado(false);
   const caixa = el("div", {class: "pergunta"});
   const rot = el("label", {class: "rot"}, ev.rotulo);
-  caixa.append(rot);
+  const linha = el("div", {class: "rot-linha"}, rot);
+  caixa.append(linha);
+  if (ev.explicacao) {
+    // In place, not a tooltip: those fail on touch and with the keyboard.
+    const caixaExp = el("div", {class: "explicacao", hidden: ""}, ev.explicacao);
+    const b = el("button", {class: "ajuda", type: "button", title: "O que é isto?",
+                            "aria-expanded": "false", onclick: () => {
+      caixaExp.hidden = !caixaExp.hidden;
+      b.setAttribute("aria-expanded", String(!caixaExp.hidden));
+    }}, "?");
+    linha.append(b);
+    caixa.append(caixaExp);
+  }
+  const voltar = () => ev.voltar
+    ? el("button", {class: "voltar", type: "button", onclick: () => responder({voltar: true})}, "← Voltar")
+    : "";
   if (ev.tipo === "texto" || ev.tipo === "senha") {
     const inp = el("input", {type: ev.tipo === "senha" ? "password" : "text",
                              autocomplete: "off", spellcheck: "false"});
     if (ev.padrao) inp.value = ev.padrao;
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") responder(inp.value); });
     caixa.append(inp, el("div", {class: "botoes"},
-      el("button", {class: "pri", onclick: () => responder(inp.value)}, "Continuar")));
+      el("button", {class: "pri", onclick: () => responder(inp.value)}, "Continuar"), voltar()));
     setTimeout(() => inp.focus(), 0);
   } else if (ev.tipo === "sim_nao") {
     const sim = el("button", {class: ev.padrao ? "pri" : "", onclick: () => responder(true)}, "Sim");
     const nao = el("button", {class: ev.padrao ? "" : "pri", onclick: () => responder(false)}, "Não");
-    caixa.append(el("div", {class: "botoes"}, sim, nao));
+    caixa.append(el("div", {class: "botoes"}, sim, nao, voltar()));
     setTimeout(() => (ev.padrao ? sim : nao).focus(), 0);
   } else if (ev.tipo === "escolha") {
     const nome = "op" + ev.id;
     ev.opcoes.forEach((o, i) => {
       const r = el("input", {type: "radio", name: nome, value: String(i), id: nome + i});
+      if (ev.padrao === i) r.checked = true;
       caixa.append(el("label", {class: "opcao", for: nome + i}, r, o));
     });
     const ok = el("button", {class: "pri", onclick: () => {
       const m = caixa.querySelector("input:checked");
       if (m) responder(parseInt(m.value, 10));
     }}, "Continuar");
-    caixa.append(el("div", {class: "botoes"}, ok));
+    caixa.append(el("div", {class: "botoes"}, ok, voltar()));
   } else if (ev.tipo === "arquivo") {
     const info = el("div", {class: "arquivo"}, "Nenhum arquivo escolhido.");
     const btn = el("button", {class: "pri", onclick: async () => {
@@ -158,7 +211,7 @@ function pergunta(ev) {
       btn.disabled = false;
       if (caminho) { info.textContent = caminho; responder(caminho); }
     }}, "Escolher arquivo…");
-    caixa.append(el("div", {class: "botoes"}, btn), info);
+    caixa.append(el("div", {class: "botoes"}, btn, voltar()), info);
     setTimeout(() => btn.focus(), 0);
   }
   $("pergunta").replaceChildren(caixa);
@@ -186,6 +239,7 @@ async function ciclo() {
       lidos += 1;
       if (ev.t === "etapa") novaEtapa(ev);
       else if (ev.t === "msg") mensagem(ev);
+      else if (ev.t === "tabela") tabela(ev);
       else if (ev.t === "pergunta") pergunta(ev);
     }
     if (r.fim !== null && r.fim !== undefined && !perguntaAtual) { terminar(r.fim); return; }

@@ -123,6 +123,26 @@ def test_the_nt009_layout_is_rejected_by_produção_today(xsd_20260209):
     assert "finNFSe" in xsd_20260209.error_log.last_error.message
 
 
+@pytest.mark.parametrize("quem", list(TOMADORES))
+def test_nt009_without_inddest_is_what_produção_restrita_rejects(
+        xsd_nt009, quem):
+    """Since the produção restrita XSD of 24/11/2026, indDest is mandatory:
+    the NT 009 document as built before 2026-12-07 fails there, for every
+    tomador shape."""
+    doc = build_dps_xml(make_data(tomador=TOMADORES[quem],
+                                  nt009_desde=EMISSAO))
+    ind = doc.find("n:infDPS/n:indDest", NS)
+    ind.getparent().remove(ind)
+    assert not xsd_nt009.validate(doc)
+    assert "indDest" in xsd_nt009.error_log.last_error.message
+
+
+def test_the_older_layout_never_carries_inddest():
+    for t in TOMADORES.values():
+        doc = build_dps_xml(make_data(tomador=t))
+        assert doc.find(".//n:indDest", NS) is None
+
+
 def test_nt009_shape():
     doc = build_dps_xml(make_data(nt009_desde=EMISSAO,
                                   tomador=TOMADORES["cpf"]))
@@ -133,6 +153,11 @@ def test_nt009_shape():
     cserv = [etree.QName(e).localname
              for e in inf.find("n:serv/n:cServ", NS)]
     assert cserv == ["cTribNac", "cNBS", "xDescServ"]
+    # indDest = 0 (operator, 2026-12-07), right before serv, and never a
+    # `dest` group, which 0 forbids (E0908).
+    assert nomes[nomes.index("serv") - 1] == "indDest"
+    assert inf.findtext("n:indDest", namespaces=NS) == "0"
+    assert inf.find("n:dest", NS) is None
     # xNome became optional in NT 009 and is still sent (§4.4b).
     assert inf.findtext("n:toma/n:xNome", namespaces=NS) == "FULANO DE TAL"
     # NT 009 also renames vDedRed to vAjusteBC; we emit neither.

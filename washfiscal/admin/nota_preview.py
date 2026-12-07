@@ -188,7 +188,7 @@ table.dps,table.dps tbody,table.dps tr{display:block;width:100%}
 table.dps th,table.dps td{display:block;width:auto;padding:0}
 table.dps th{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;
 opacity:.6;padding-top:.7rem}
-table.dps td{padding:.1rem 0 .35rem;border-bottom:1px solid #23262f}
+table.dps td{padding:.1rem 0 .35rem;border-bottom:1px solid var(--linha)}
 td.ed{text-align:left;white-space:normal;border-bottom:0;padding-top:0}
 pre{font-size:.72rem}
 }
@@ -269,7 +269,7 @@ def render(cfg: Config, css: str) -> str:
 <title>WashFiscal — emissão</title><style>{css}{EXTRA_CSS}
 </style></head><body><main>
 <h1>Emissão de notas</h1>
-<p class="note"><a href="/">← voltar para a auditoria</a> ·
+<p class="note"><a href="/">← voltar para o início</a> ·
 <a href="/configuracao">alterar estes dados</a></p>
 {banner}
 <div class="erro">Pré-visualização — <b>não é documento fiscal</b>. Nada nesta

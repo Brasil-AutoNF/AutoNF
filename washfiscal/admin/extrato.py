@@ -167,24 +167,24 @@ def nome_arquivo(d: dict, cnpj: str) -> str:
 
 EXTRA_CSS = """
 .mes{display:flex;flex-wrap:wrap;gap:.4rem;margin:.6rem 0 1rem}
-.mes a{padding:.25rem .6rem;border:1px solid #2a2f3a;border-radius:999px;
-  color:#9aa3b2;text-decoration:none;font-size:.85rem}
-.mes a.on{background:#2a3550;color:#e8eaf0;border-color:#3d4a6b}
+.mes a{padding:.25rem .6rem;border:1px solid var(--linha);border-radius:999px;
+  color:var(--suave);text-decoration:none;font-size:.85rem}
+.mes a.on{background:var(--texto);color:#fff;border-color:var(--texto)}
 .somas{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
   gap:.6rem;margin:.6rem 0 1rem}
-.soma{background:#181b22;border:1px solid #2a2f3a;border-radius:8px;padding:.7rem}
+.soma{background:var(--cartao);border:1px solid var(--linha);border-radius:8px;padding:.7rem}
 .soma b{display:block;font-size:1.15rem;margin-top:.2rem}
-.soma.liq b{color:#7ee2a8}
-.soma.dev b{color:#f0a878}
+.soma.liq b{color:#17663a}
+.soma.dev b{color:#a14a10}
 .baixar{display:inline-block;margin:.2rem 0 1rem;padding:.45rem .8rem;
-  background:#2a3550;border:1px solid #3d4a6b;border-radius:6px;
-  color:#e8eaf0;text-decoration:none}
+  background:var(--texto);border:1px solid var(--texto);border-radius:6px;
+  color:#fff;text-decoration:none}
 table.ext{width:100%;border-collapse:collapse;font-size:.88rem}
-table.ext th,table.ext td{padding:.35rem .5rem;border-bottom:1px solid #22262f;
+table.ext th,table.ext td{padding:.35rem .5rem;border-bottom:1px solid var(--linha);
   text-align:left}
 table.ext td.n{text-align:right;font-variant-numeric:tabular-nums}
-table.ext tr.void td{color:#8b93a3;text-decoration:line-through}
-.vazio{color:#7ee2a8;background:#16241c;border:1px solid #24402e;
+table.ext tr.void td{color:var(--suave);text-decoration:line-through}
+.vazio{color:#17663a;background:#e7f6ec;border:1px solid #5fb37f;
   border-radius:8px;padding:.7rem}
 """
 

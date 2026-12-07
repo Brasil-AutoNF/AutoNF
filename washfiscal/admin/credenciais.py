@@ -367,31 +367,31 @@ SECOES = (
 )
 
 EXTRA_CSS = formulario.CSS + """
-.lojaatual{margin-top:.7rem;padding:.6rem .8rem;border:1px solid #2b5c3a;
-border-radius:.5rem;background:#16211a}
+.lojaatual{margin-top:.7rem;padding:.6rem .8rem;border:1px solid #5fb37f;
+border-radius:.5rem;background:#e7f6ec}
 .lojaatual .k{display:block;font-size:.72rem;text-transform:uppercase;
-letter-spacing:.05em;color:#9aa0b0}
+letter-spacing:.05em;color:var(--suave)}
 .lojaatual .v{display:block;font-weight:700;font-size:1.05rem;margin:.15rem 0}
-.lojaatual .note{display:block;color:#9aa0b0;font-size:.82rem}
-.unidades{margin-top:.7rem;padding:.7rem;border:1px solid #2b2f3c;
-border-radius:.5rem;background:#161922}
+.lojaatual .note{display:block;color:var(--suave);font-size:.82rem}
+.unidades{margin-top:.7rem;padding:.7rem;border:1px solid var(--linha);
+border-radius:.5rem;background:var(--fundo)}
 label.unidade{display:flex;align-items:center;gap:.5rem;padding:.4rem 0;
-text-transform:none;letter-spacing:0;font-size:.95rem;color:#e8eaf0}
+text-transform:none;letter-spacing:0;font-size:.95rem;color:var(--texto)}
 label.unidade input{width:auto}
 label.unidade .nome{font-weight:600}
-.suspensa{color:#ffd9a8;font-size:.8rem}
+.suspensa{color:#8a4b00;font-size:.8rem}
 .selo{display:inline-block;vertical-align:middle;margin-left:.5rem;
 padding:.1rem .5rem;border-radius:1rem;font-size:.7rem;font-weight:700;
 text-transform:uppercase;letter-spacing:.04em}
-.selo.obr{background:#4a2b12;color:#ffd9a8}
-.selo.opc{background:#2b2f3c;color:#9aa0b0}
+.selo.obr{background:#fff4e0;color:#8a4b00}
+.selo.opc{background:var(--neutro);color:var(--suave)}
 .caixas{display:flex;gap:1rem;flex-wrap:wrap;padding:.3rem 0}
 label.caixa{display:inline-flex;align-items:center;gap:.4rem;
-text-transform:none;letter-spacing:0;font-size:.88rem;color:#e8eaf0;
+text-transform:none;letter-spacing:0;font-size:.88rem;color:var(--texto);
 margin-top:.4rem}
 label.caixa input{width:auto}
 .teste{margin-top:.8rem}
-.teste button{background:#2b2f3c;color:#e8eaf0;border:0;border-radius:.4rem;
+.teste button{background:var(--neutro);color:var(--texto);border:0;border-radius:.4rem;
 padding:.45rem .9rem;font:inherit;cursor:pointer}
 /* Swallows the second press WITHOUT `disabled`, which would drop the
    button's own name/value from the POST and take the chosen service with
@@ -402,15 +402,15 @@ padding:.45rem .9rem;font:inherit;cursor:pointer}
    the dot still appears, it simply does not spin. */
 .teste.testando::after{content:"";display:inline-block;vertical-align:middle;
 width:.85rem;height:.85rem;margin-left:.6rem;border-radius:50%;
-border:2px solid #2b2f3c;border-top-color:#8ab4ff;animation:gira .7s linear infinite}
+border:2px solid var(--linha);border-top-color:var(--link);animation:gira .7s linear infinite}
 @keyframes gira{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion: reduce){
-.teste.testando::after{animation:none;border-top-color:#8ab4ff}}
+.teste.testando::after{animation:none;border-top-color:var(--link)}}
 .resultado{border-radius:.4rem;padding:.5rem .7rem;margin-top:.6rem;
 font-size:.88rem}
-.resultado.ok{background:#16341f;border:1px solid #2e6b41;color:#a8e6bd}
-.resultado.nao{background:#2a1618;border:1px solid #8c2f2f;color:#ff8080}
-.resultado.talvez{background:#4a2b12;border:1px solid #a3661f;color:#ffd9a8}
+.resultado.ok{background:#e7f6ec;border:1px solid #5fb37f;color:#17663a}
+.resultado.nao{background:#fdecec;border:1px solid #d9534f;color:#a12121}
+.resultado.talvez{background:#fff4e0;border:1px solid #e0a040;color:#8a4b00}
 """
 
 
@@ -545,7 +545,7 @@ def render(cfg: Config, css: str, valores: dict[str, str],
 <title>WashFiscal — credenciais</title>
 <style>{css}{EXTRA_CSS}</style></head><body>{interativo.tag()}<main>
 <h1>Credenciais</h1>
-<p class="note"><a href="/">← voltar para a auditoria</a> ·
+<p class="note"><a href="/">← voltar para o início</a> ·
 <a href="/configuracao">configuração</a></p>
 {avisos}
 <p class="note">Estes são os acessos que este sistema usa para falar com outros

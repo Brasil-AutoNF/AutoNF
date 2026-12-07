@@ -1575,7 +1575,20 @@ The portal serves the public internet. Its promises are load-bearing:
   - **The warning colours are not the theme's.** The not-produção banner, the
     "sem tomador" note and the contact box keep literal colours: a brand red
     must not make "this nota has no fiscal value" look like decoration. The
-    DANFSe (NT 008's layout) and the admin panel are not themed either.
+    DANFSe (NT 008's layout) is not themed.
+  - **The admin panel wears the same three colours** (operator, 2026-12-03;
+    since 2026-12-07, `admin/casca.py`). It used to be a fixed dark palette;
+    it is now light like the portal and takes the `--cor-*` properties
+    `Tema.cores()` builds, so the panel follows whatever the company chose in
+    setup or on `/configuracao`. The same rules hold there: the ambiente
+    strip on every logged-in page and every warning, error and success box
+    keep literal colours, and nothing but the three parsed values reaches the
+    stylesheet. The frame (menu, strip, colours) is applied to each finished
+    page in one place, `_Handler._respond`; the login page and `/inscrever`
+    get the colours alone, never the strip or the menu, because neither ever
+    told an anonymous visitor which ambiente or whose install this is. The
+    panel serves its typeface (the portal's Sora, OFL) from `/fonte`, so its
+    policy gains `font-src 'self'` and nothing else.
   - **A bad colour costs the colour, not the portal.** The panel refuses it
     before storing; one that still arrives (a hand-edited `.env`) is logged
     and replaced by its default, alone. Colours do not count toward
@@ -1703,8 +1716,14 @@ storage or arithmetic (only `_brl()` formats for display/XML at the edge).
 
 `admin/audit_view.py` shows the operator the fiscal state of one ambiente:
 health, the day-by-day sales-vs-notas table, the pendências, and what has been
-cancelled. It is a **separate service from the client portal**, and the
-separation is structural, not stylistic:
+cancelled. Since 2026-12-07 (0.1.5) the first page, **Início**
+(`admin/inicio.py`), answers one question: is it all right, and is there
+anything to do. It reads the same `collect` as the technical page, which moved
+to `/saude`, so the two never disagree. Início follows §4.9's money rule
+(authorized, cancelled and net on their own lines), never says "every sale
+has a nota" outside produção (§4.2c), and every button on it leads to a page
+that already existed. It acts on nothing. It is a **separate service from the
+client portal**, and the separation is structural, not stylistic:
 
 - §4.7's promises — no cookies, no session state, read-only, the same answer
   for invalid and empty — are what this codebase guarantees *anonymous
@@ -2688,7 +2707,14 @@ One SQLite file (WAL). Schema lives in `core/db.py` (executed with
   It also renames `vDedRed` to `vAjusteBC` (we emit neither) and makes
   `toma/xNome` optional (§4.4b: we still send it). `cAtvSN` and
   `regApIBSCBSSN` are in the NT but not yet in the XSD; do not add them until
-  an XSD does. Measured 2026-11-17 against both official sets: our DPS passes
+  an XSD does.
+  The produção restrita XSD of **24/11/2026** adds one more mandatory element
+  for us: `infDPS/indDest`, right before `serv`. We send `0` (the one who
+  receives the service is the buyer on the nota, or the anonymous buyer;
+  operator, 2026-12-07), which forbids the `dest` group (E0908); `1` would
+  require it (E0910). Watch for 2027: with `indDest = 0`, E0243 makes the
+  tomador's CPF/CNPJ and address mandatory once IBS/CBS taxation applies,
+  which for Simples Nacional the XSD places in 2027. Measured 2026-11-17 against both official sets: our DPS passes
   the older schema and fails NT 009 at `finNFSe`, and with `finNFSe` added it
   passes NT 009 and fails the older schema on that same element. The box's own
   latest produção DPS (nº 2098, with `cNBS`) behaves the same way. **So the

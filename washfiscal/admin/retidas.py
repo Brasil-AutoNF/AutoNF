@@ -139,7 +139,7 @@ e depois marque aqui.</div>
         form = blocos
     return _page("vendas retidas", f"""
 <h1>Vendas retidas</h1>
-<p class="note"><a href="/">← voltar para a auditoria</a></p>
+<p class="note"><a href="/">← voltar para o início</a></p>
 {_avisos(erro, ok)}
 {form}
 <footer>Marcar uma venda como emitida à mão tira essa venda da conta do que

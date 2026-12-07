@@ -319,7 +319,9 @@ def test_the_audit_page_points_at_the_checklist_only_while_it_is_incomplete(
     corpo = audit_view.render(d, logged_in=True)
     assert "itens pendentes" not in corpo and "item pendente" not in corpo
     # …and the link stays, because the second list still has something to say.
-    assert 'href="/comecar"' in corpo
+    # Since 0.1.5 it is the menu's (Configuração > Primeiros passos).
+    from washfiscal.admin import casca
+    assert 'href="/comecar"' in casca.menu("/configuracao", "x")
 
 
 # --- through a real socket, with no database on disk -------------------------

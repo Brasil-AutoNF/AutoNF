@@ -46,7 +46,7 @@ def respostas(*, chave=CHAVE, aliquota=None, loja=1, filial=False,
         None,                         # usuário: admin
         SENHA, SENHA,
         False,                        # autenticador agora? não
-        confirma,                     # instalar?
+        0 if confirma else -1,        # revisão: instalar, ou cancelar
     ]
 
 
@@ -348,3 +348,99 @@ def test_a_logo_dropped_in_config_by_hand_is_picked_up(raiz, arquivo_pfx):
     (locais.pasta_config() / "logo.webp").write_bytes(b"RIFF\0\0\0\0WEBP")
     env = instalacao.ambiente_processo({})
     assert env["WASHFISCAL_LOGO_PATH"] == str(locais.pasta_config() / "logo.webp")
+
+
+# --- 0.1.5: the wizard's presentation (plano-0.1.5 §1) -----------------------
+
+def _fiscal(raiz):
+    return json.loads((locais.pasta_dados() / "config-fiscal.json").read_text(
+        encoding="utf-8"))["campos"]
+
+
+@pytest.mark.parametrize("regime,indice", [("1", 0), ("2", 1), ("3", 2)])
+def test_the_regime_is_a_list_with_the_notas_answer_marked(
+        raiz, arquivo_pfx, regime, indice):
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r, sefin=FakeSefin(nota_xml(regime=regime)))
+    assert a.rodar() == 0, r.texto
+    assert _fiscal(raiz)["reg_ap_trib_sn"] == regime
+    linha = next(d for d in r.dito if "Simples Nacional" in d and " | " in d)
+    opcoes = linha.split(" | ")
+    assert len(opcoes) == 3
+    assert [i for i, o in enumerate(opcoes) if "é o que a sua nota diz" in o] \
+        == [indice]
+    assert not any(o.strip().isdigit() for o in opcoes)   # sentences, not 1/2/3
+    assert "só para empresas do Simples Nacional" in r.texto
+
+
+def test_another_regime_can_be_chosen_than_the_notas(raiz, arquivo_pfx):
+    resp = respostas()
+    resp[6] = 2                                  # the regime: option 3
+    r = Roteiro(resp, arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    assert _fiscal(raiz)["reg_ap_trib_sn"] == "3"
+
+
+def test_every_tax_question_offers_an_explanation(raiz, arquivo_pfx):
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0
+    # three typed fiscal fields, the regime list, two descrições, the alíquota
+    assert len(r.explicacoes) == 7, r.explicacoes
+
+
+def test_voltar_goes_back_one_step_and_the_install_still_completes(
+        raiz, arquivo_pfx):
+    from .conftest import VOLTAR
+    resp = respostas()
+    # At the chave (step 3), go back: step 2 asks "os dados são da empresa?"
+    # again, then the chave again.
+    resp[2:2] = [VOLTAR, True]
+    r = Roteiro(resp, arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    assert r.perguntas.count("Estes dados são da sua empresa?") == 2
+    assert locais.arquivo_env().exists()
+
+
+def test_voltar_is_not_offered_on_the_first_step(raiz, arquivo_pfx):
+    from .conftest import VOLTAR
+    r = Roteiro([VOLTAR], arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    with pytest.raises(AssertionError, match="não pode"):
+        a.rodar()
+
+
+def test_the_review_corrects_one_step_without_starting_over(raiz, arquivo_pfx):
+    resp = respostas()
+    revisao = resp.pop()                         # the final "instalar"
+    assert revisao == 0
+    i_serie = 1 + [n for n, _ in assistente.CORRIGIVEIS].index("serie")
+    # Corrigir: série -> "another filial?" yes -> série 7 -> back to the review.
+    resp += [i_serie, True, "7", 0]
+    r = Roteiro(resp, arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    assert instalacao.ler_env()["WASHFISCAL_SERIE_DPS"] == "7"
+    assert r.perguntas.count("O que fazer") == 2
+    assert r.perguntas.count("Chave de acesso") == 1      # nothing else redone
+
+
+def test_nothing_is_written_until_the_review_says_install(raiz, arquivo_pfx):
+    resp = respostas()
+    resp.pop()
+    i_termo = 1 + [n for n, _ in assistente.CORRIGIVEIS].index("termo")
+    resp += [i_termo, False, -1]                 # redo the termo, then cancel
+    r = Roteiro(resp, arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 1
+    assert arquivos(raiz) == []
+
+
+def test_the_description_shows_what_a_nota_will_say(raiz, arquivo_pfx):
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0
+    assert "Pix em 2026-12-07" in r.texto
+    assert "{product}" in r.texto           # the template is explained too

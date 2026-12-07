@@ -401,6 +401,6 @@ certa, e descartada: a numeração deste sistema é própria e começa do 1.</p>
 
 EXTRA_CSS = """
 ul.lidos{list-style:none;margin:.6rem 0;padding:0}
-ul.lidos li{padding:.25rem 0;border-bottom:1px solid #23262f;font-size:.9rem}
-ul.lidos li b{color:#9aa0b0;font-weight:600}
+ul.lidos li{padding:.25rem 0;border-bottom:1px solid var(--linha);font-size:.9rem}
+ul.lidos li b{color:var(--suave);font-weight:600}
 """

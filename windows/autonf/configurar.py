@@ -24,9 +24,12 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .assistente import Abortar, Console
+from .assistente import Abortar, Console, Voltar
 
 FECHADA = object()
+# What the page answers when "Voltar" is pressed. Not a string anything typed
+# can be: the page sends it as its own JSON object.
+VOLTAR = {"voltar": True}
 
 # --- terminal colour sequences to HTML -----------------------------------------
 
@@ -124,6 +127,14 @@ class ConsoleJanela(Console):
         self.p = ponte
         self._escolher_arquivo = escolher_arquivo
 
+    def _perguntar(self, **pergunta):
+        r = self.p.perguntar(voltar=self.pode_voltar, **pergunta)
+        if r == VOLTAR:
+            if self.pode_voltar:
+                raise Voltar()
+            return self._perguntar(**pergunta)
+        return r
+
     def mostrar(self, texto: str = "") -> None:
         m = _ETAPA.match(texto)
         if m:
@@ -135,21 +146,29 @@ class ConsoleJanela(Console):
             limpo = textwrap.dedent(texto.strip("\n"))
             self.p.publicar({"t": "msg", "html": ansi_para_html(limpo)})
 
-    def perguntar(self, rotulo: str, padrao: str = "") -> str:
-        r = self.p.perguntar(tipo="texto", rotulo=rotulo.strip(), padrao=padrao)
+    def tabela(self, linhas: list[tuple[str, str]]) -> None:
+        self.p.publicar({"t": "tabela",
+                         "linhas": [[str(k), str(v)] for k, v in linhas]})
+
+    def perguntar(self, rotulo: str, padrao: str = "",
+                  explicacao: str = "") -> str:
+        r = self._perguntar(tipo="texto", rotulo=rotulo.strip(), padrao=padrao,
+                            explicacao=explicacao)
         return (str(r).strip() or padrao)
 
     def senha(self, rotulo: str) -> str:
-        return str(self.p.perguntar(tipo="senha", rotulo=rotulo.strip()))
+        return str(self._perguntar(tipo="senha", rotulo=rotulo.strip()))
 
     def confirmar(self, pergunta: str, padrao: bool = False) -> bool:
-        return bool(self.p.perguntar(tipo="sim_nao", rotulo=pergunta.strip(),
-                                     padrao=padrao))
+        return bool(self._perguntar(tipo="sim_nao", rotulo=pergunta.strip(),
+                                    padrao=padrao))
 
-    def escolher(self, rotulo: str, opcoes: list[str]) -> int:
+    def escolher(self, rotulo: str, opcoes: list[str],
+                 padrao: int | None = None, explicacao: str = "") -> int:
         while True:
-            r = self.p.perguntar(tipo="escolha", rotulo=rotulo.strip(),
-                                 opcoes=list(opcoes))
+            r = self._perguntar(tipo="escolha", rotulo=rotulo.strip(),
+                                opcoes=list(opcoes), padrao=padrao,
+                                explicacao=explicacao)
             if isinstance(r, int) and 0 <= r < len(opcoes):
                 return r
 
@@ -157,8 +176,8 @@ class ConsoleJanela(Console):
                 tipos: tuple[str, str] = ("Certificado A1", "*.pfx *.p12")
                 ) -> Path:
         filtro = f"{tipos[0]} ({';'.join(tipos[1].split())})"
-        return Path(str(self.p.perguntar(tipo="arquivo", rotulo=rotulo.strip(),
-                                         filtro=filtro)))
+        return Path(str(self._perguntar(tipo="arquivo", rotulo=rotulo.strip(),
+                                        filtro=filtro)))
 
     def qr(self, uri: str) -> None:
         import segno

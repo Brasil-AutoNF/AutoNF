@@ -110,3 +110,35 @@ def test_nothing_is_hidden_on_a_phone(cfg):
             re.findall(r"@media \(max-width: 34rem\)\{(.*?)\n\}",
                        pagina, re.S))
         assert "display:none" not in estreito.replace(" ", ""), rota
+
+
+def test_the_new_panel_pages_and_their_frame_style_every_class(cfg):
+    """The 0.1.5 pages (admin/inicio.py) and the frame `casca.vestir` puts
+    around every page, checked the same way: as the browser receives them."""
+    import sqlite3
+    from datetime import datetime
+
+    from washfiscal import explicacoes
+    from washfiscal.admin import casca, inicio
+    from washfiscal.core import db
+
+    db.connect(cfg.data_dir / "washfiscal.db").close()
+    ro = sqlite3.connect(f"file:{cfg.data_dir / 'washfiscal.db'}?mode=ro",
+                         uri=True)
+    ro.row_factory = sqlite3.Row
+    d = audit_view.collect(ro, cfg, 30)
+    d.update(retidas=2, cert_days=5, ingest_age=None,
+             suspeitas=[{"n_dps": 1}], sem_segundo_fator=True)
+    css = audit_view.CSS
+    paginas = {
+        "/": inicio.render(d, css, 30, 7, 900, agora=datetime(2026, 12, 7, 15)),
+        "/pendencias": inicio.render_pendencias(d, css),
+        "/vendas": inicio.render_vendas(
+            d, css, audit_view._day_table(d), audit_view._pendencias(d),
+            '<a class="on" href="?dias=7">7 dias</a>', audit_view._money(d)),
+        "/ajuda": inicio.render_ajuda(css,
+                                      list(explicacoes.EXPLICACOES.items())),
+    }
+    for rota, p in list(paginas.items()) + list(_paginas(cfg).items()):
+        vestida = casca.vestir(p, cfg, rota, pendentes=2)
+        assert not _sem_regra(vestida), (rota, _sem_regra(vestida))

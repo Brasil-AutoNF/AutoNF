@@ -418,11 +418,11 @@ def test_the_right_three_factors_open_the_page_and_sair_closes_it(server):
 
     status, body, _ = get(server, "/", token=token)
     assert status == 200
-    assert "Movimento" in body and "Pendências" in body
+    assert "Precisa de você" in body and "Pendências" in body
 
     # A token nobody was given stays nobody's.
     status, body, _ = get(server, "/", token="inventado")
-    assert "Movimento" not in body
+    assert "Precisa de você" not in body
 
 
 def test_secure_follows_the_browsers_scheme_not_the_bind_address(server):

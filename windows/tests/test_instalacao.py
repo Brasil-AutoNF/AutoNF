@@ -93,7 +93,7 @@ def test_the_panel_has_every_page_the_window_offers():
 def test_the_diagnostic_carries_no_identity_and_no_money():
     sonda = {
         "ambiente": "homologacao", "role": "production",
-        "emit_since": "2026-12-07",
+        "emit_since": "2025-03-14",   # never today: gerado_em carries today
         "certificado": {"dias": 200, "expira": "2027-06-01"},
         "aliquota": {"valor": "6.00", "stale": True, "dias": None,
                      "fonte": "env"},
@@ -115,7 +115,7 @@ def test_the_diagnostic_carries_no_identity_and_no_money():
     rel = diagnostico.redigir(sonda)
     texto = json.dumps(rel, ensure_ascii=False)
     for proibido in ("11222333000181", "Fulano", "12345678909", "1790",
-                     "17,90", "2026-12-07", "2027-06-01", "6.00"):
+                     "17,90", "2025-03-14", "2027-06-01", "6.00"):
         assert proibido not in texto, proibido
     assert rel["emit_since_definido"] is True
     assert rel["nao_declarado_n"] == 1

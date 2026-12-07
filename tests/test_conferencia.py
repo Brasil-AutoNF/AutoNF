@@ -298,8 +298,10 @@ def test_a_rota_esta_ligada_e_a_pagina_e_linkada():
     because they fail independently and neither is visible from the other."""
     import inspect
 
-    from washfiscal.admin import audit_view
+    from washfiscal.admin import audit_view, casca
 
     fonte = inspect.getsource(audit_view)
     assert '"/conferencia", "/conferencia.csv"' in fonte, "route not wired"
-    assert 'href="/conferencia"' in fonte, "page not linked from the panel"
+    # Linked from the menu every logged-in page wears (0.1.5).
+    assert 'href="/conferencia"' in casca.menu("/vendas", "x"), \
+        "page not linked from the panel"
