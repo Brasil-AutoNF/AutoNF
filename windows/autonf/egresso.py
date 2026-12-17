@@ -24,6 +24,12 @@ HOSTS = {
     "brasilapi.com.br": "consulta pública de CNPJ",
     "minhareceita.org": "consulta pública de CNPJ",
     "publica.cnpj.ws": "consulta pública de CNPJ",
+    # The Muse connection (engine CONTRACT §4.9c), only while he turns it on:
+    # cloudflared opens the quick tunnel through these, and "Testar conexão"
+    # reads the tunnel's own address back.
+    "api.trycloudflare.com": "túnel do Muse (só se ligado)",
+    "region1.v2.argotunnel.com": "túnel do Muse (só se ligado)",
+    "region2.v2.argotunnel.com": "túnel do Muse (só se ligado)",
 }
 
 # Present in the code, never contacted by AutoNF, each for a stated reason.
@@ -41,6 +47,13 @@ NAO_CONTATADOS = {
     "wa.me": "link de WhatsApp na página do cliente",
     "support.google.com": "ajuda do Google Authenticator",
     "www.microsoft.com": "ajuda do Microsoft Authenticator",
+    # OAuth return addresses for "Conectar ao Muse": the owner's browser is
+    # sent there after he types the connection password. Accepted, never
+    # contacted by this program.
+    "agent.meta.ai": "retorno do login do Muse (navegador)",
+    "muse.ai": "retorno do login do Muse (navegador)",
+    "claude.ai": "retorno do login do Claude (navegador)",
+    "claude.com": "retorno do login do Claude (navegador)",
     # XML namespaces, not network addresses.
     "www.sped.fazenda.gov.br": "namespace XML",
     "www.w3.org": "namespace XML",

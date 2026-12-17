@@ -189,7 +189,7 @@ ADMIN_MARKER = "config-admin.json"
 SEM_FATOR_NOTA = ("Este acesso ainda não tem aplicativo autenticador, "
                   "então a senha basta. Cadastrar um depois é um pedido a "
                   "quem instalou o sistema, e ele passa a ser obrigatório "
-                  "antes do corte para produção.")
+                  "antes de passar para produção.")
 
 
 def sem_segundo_fator(data_dir) -> bool:
@@ -323,6 +323,32 @@ class Credentials:
         return step if (ok_user and ok_pass and step is not None) else None
 
 
+# Set by the AutoNF Windows service (`autonf.instalacao.ambiente_processo`),
+# never by a file the tenant edits: the panel there binds 127.0.0.1 and no
+# tunnel ever points at it (the Muse tunnel reaches `mcp-serve` only).
+PAINEL_LOCAL_ENV = "WASHFISCAL_PAINEL_LOCAL"
+
+
+def painel_local() -> bool:
+    """This panel is reachable only from the PC it runs on (AutoNF Windows).
+
+    There the authenticator is the tenant's choice, made in the installer or
+    later on `/acesso`, and recorded the only way that cannot be bypassed:
+    whether a secret is *enrolled*. `Credentials.check` keeps demanding the
+    code whenever one is, in every ambiente (§4.9).
+    """
+    return os.environ.get(PAINEL_LOCAL_ENV, "").strip() == "1"
+
+
+SEM_FATOR_NOTA_LOCAL = ("Este acesso não usa aplicativo autenticador, então a "
+                        "senha basta. Você pode ligá-lo em Configuração › "
+                        "Acesso.")
+
+
+def nota_sem_fator() -> str:
+    return SEM_FATOR_NOTA_LOCAL if painel_local() else SEM_FATOR_NOTA
+
+
 def exige_segundo_fator(ambiente: str) -> bool:
     """Whether this ambiente refuses to run the panel on a password alone.
 
@@ -337,8 +363,13 @@ def exige_segundo_fator(ambiente: str) -> bool:
     Homologação does not: the same panel there holds test notas with no fiscal
     value, and that is exactly the deployment a tenant is trying to get
     working for the first time.
+
+    Nor does a panel that only this PC can reach (`painel_local`, AutoNF
+    Windows, operator 2026-12-16): the reasoning above is about a page served
+    to the internet, and there the authenticator is the tenant's choice. It is
+    still enforced whenever it is enrolled (`Credentials.check`).
     """
-    return ambiente == "producao"
+    return ambiente == "producao" and not painel_local()
 
 
 # --- sessions ---------------------------------------------------------------

@@ -174,3 +174,23 @@ def test_a_table_is_its_own_event():
     configurar.ConsoleJanela(p).tabela([("CNPJ", "1"), ("Nome", "<b>")])
     ev = p.eventos(0)["eventos"][-1]
     assert ev == {"t": "tabela", "linhas": [["CNPJ", "1"], ["Nome", "<b>"]]}
+
+
+def test_a_closed_window_is_told_apart_from_a_cancel():
+    """`JanelaFechada` stops the wizard without the keep-or-remove question:
+    nobody is left to answer it (plano-0.1.5 §1.4)."""
+    from autonf.assistente import JanelaFechada
+    p = configurar.Ponte()
+    c = configurar.ConsoleJanela(p)
+    erro = {}
+
+    def wizard():
+        try:
+            c.perguntar("Nome")
+        except JanelaFechada as exc:
+            erro["tipo"] = type(exc)
+    t = threading.Thread(target=wizard)
+    t.start()
+    p.fechar()
+    t.join(5)
+    assert erro["tipo"] is JanelaFechada

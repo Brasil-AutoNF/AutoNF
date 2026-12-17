@@ -22,6 +22,10 @@ import, so the two cannot drift — editing the script updates the header in the
 same breath, and a stale hash would disable the script rather than widen the
 policy.
 
+The same script also carries the "Copiar" buttons of AutoNF's local pages
+(`data-copiar`, §4.9c): a click copies the named read-only field. One script,
+one hash; adding a handler to it changes the hash with it.
+
 Keep it this way. If a second script ever seems necessary, add a second hash;
 the moment this becomes `'unsafe-inline'` the guarantee is gone for every page
 on the surface, not just the one that wanted it.
@@ -51,6 +55,15 @@ document.addEventListener('submit', function (e) {
   b.textContent = 'Testando…';
   b.parentNode.classList.add('testando');
 }, true);
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('button[data-copiar]');
+  if (!b) return;
+  var campo = document.getElementById(b.getAttribute('data-copiar'));
+  if (!campo) return;
+  campo.select();
+  if (navigator.clipboard) { navigator.clipboard.writeText(campo.value); }
+  b.textContent = 'Copiado';
+});
 """
 
 

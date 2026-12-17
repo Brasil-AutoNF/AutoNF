@@ -64,6 +64,13 @@ def instalar() -> None:
     _sc("start", locais.SERVICO)
 
 
+def existe() -> bool:
+    """Whether an AutoNF service is registered. False off Windows."""
+    if os.name != "nt":
+        return False
+    return _sc("query", locais.SERVICO, verificar=False).returncode == 0
+
+
 def remover() -> None:
     """Stop and delete the service. The data folder is never touched: in
     produção it is the fiscal record (spec §10.1)."""

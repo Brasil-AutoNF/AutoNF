@@ -103,17 +103,21 @@ def aviso_parada(agora: datetime, dias_recuperados: int) -> str | None:
         return None
     if p.get("dia") != agora.date().isoformat():
         return None
-    # Short: the tray tooltip holds 127 characters, homologação's prefix
-    # included.
+    # Short: the tray tooltip holds 127 characters, "AutoNF: " and
+    # homologação's prefix included, and the instruction is the last words, so
+    # a cut there loses the one part the owner has to act on (0.1.5 showed
+    # "emita à mã"). The long stop drops the hours to make room for the
+    # lavagens.
     # Only up to the day before: the ERP still lists the recharges of the day
     # the service came back, and the daemon reads those itself. Asking for them
     # by hand as well is how the same money gets declared twice.
     perdidas = ate.date() - timedelta(days=1)
-    texto = (f"Parado de {desde:%d/%m %H:%M} a {ate:%d/%m %H:%M}: recargas "
-             f"da parada até {perdidas:%d/%m} sem nota, emita à mão")
     if (ate.date() - desde.date()).days >= dias_recuperados:
-        texto += f"; lavagens de mais de {dias_recuperados} dias também"
-    return texto
+        return (f"Parado {desde:%d/%m} a {ate:%d/%m}: recargas até "
+                f"{perdidas:%d/%m} e lavagens com +{dias_recuperados} dias "
+                f"sem nota, emita à mão")
+    return (f"Parado {desde:%d/%m %H:%M} a {ate:%d/%m %H:%M}: recargas até "
+            f"{perdidas:%d/%m} sem nota, emita à mão")
 
 
 def gravar(resumo: dict, caminho: Path | None = None) -> None:

@@ -72,6 +72,15 @@ def _de_txt(s: str) -> datetime:
     return datetime.strptime(s, _FMT).replace(tzinfo=timezone.utc)
 
 
+def _local(s: str | None, cfg) -> str:
+    """A stored UTC moment as the operator's wall clock, for the log: the
+    daemon log is in local time, and a UTC hour in it read as the
+    hour the PC was switched off, three hours late."""
+    if s is None:
+        return "(sem registro)"
+    return _de_txt(s).astimezone(ZoneInfo(cfg.timezone)).strftime(_FMT)
+
+
 def ativa(cfg) -> bool:
     return cfg.reter_apos_parada_min > 0 or cfg.reter_virada_mes
 
@@ -110,7 +119,7 @@ def registrar_inicio(conn: sqlite3.Connection, cfg,
     conn.commit()
     log.warning("Retomada %s: parado desde %s; vendas anteriores a %s ficam "
                 "retidas até o operador decidir no painel", cur.lastrowid,
-                desde or "(sem registro)", _txt(agora))
+                _local(desde, cfg), _local(_txt(agora), cfg))
     return cur.lastrowid
 
 

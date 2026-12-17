@@ -9,7 +9,27 @@ import json
 import sqlite3
 from datetime import date, datetime, timedelta
 
+from ..fiscal.dps import TZ as _COMPETENCIA_TZ
 from ..ingest.models import RechargeEvent, Transaction
+
+
+def _local(col: str, fmt: str = "%Y-%m-%d") -> str:
+    """SQL for `col` (a UTC `datetime('now')` stamp) in the competência's
+    clock, formatted with `fmt`.
+
+    `invoices.created_at` is UTC, but `dCompet` is the emission instant in
+    `fiscal.dps.TZ` (§4.2). Bucketing by `date(created_at)` put every nota
+    issued from 21:00 to 23:59 local on the next day: the audit view, the
+    extrato and the MCP said "3 notas today" on 2026-12-09 with one issued,
+    and September 2026 read R$ 7.942,70 for a competência of R$ 7.996,40.
+
+    SQLite has no time zones, so the zone's current offset becomes a modifier.
+    America/Sao_Paulo has had one offset since 2019; if daylight saving ever
+    returns, a nota stamped across a transition shifts by that hour, and a
+    test pins the offset so that is noticed rather than silent.
+    """
+    minutos = int(datetime.now(_COMPETENCIA_TZ).utcoffset().total_seconds() // 60)
+    return f"strftime('{fmt}', {col}, '{minutos:+d} minutes')"
 
 
 def _sale_day(txn: Transaction) -> str:
@@ -214,6 +234,34 @@ def audit_day(conn: sqlite3.Connection, day: str) -> dict:
     }
 
 
+def pendencias_dia(conn: sqlite3.Connection, day: str) -> list[dict]:
+    """The day's sales that owe a nota and do not have an authorized one.
+
+    The same predicates as `audit_day`, row by row. One function because two
+    readers show it (the panel's pendências and the MCP `pendencias` tool), and
+    two copies of a money predicate are two predicates that will drift.
+    `key` is the dedup key: a recharge's carries the customer's name, so a
+    reader that leaves this machine must not pass it on (§4.9b)."""
+    pend: list[dict] = []
+    for kind, sql in (
+        ("lavagem",
+         "SELECT t.dedup_key AS k, t.amount_cents AS c, i.status AS s "
+         "FROM transactions t LEFT JOIN invoices i ON i.id = t.invoice_id "
+         "WHERE t.day = ? AND t.excluded = 0 AND t.adopted = 0 "
+         "AND t.payment_brand IS NOT 'Private Label' "
+         "AND (i.id IS NULL OR i.status != 'emitted')"),
+        ("recarga",
+         "SELECT e.dedup_key AS k, e.amount_cents AS c, i.status AS s "
+         "FROM recharge_events e LEFT JOIN invoices i ON i.id = e.invoice_id "
+         "WHERE e.day = ? AND e.excluded = 0 "
+         "AND (i.id IS NULL OR i.status != 'emitted')"),
+    ):
+        for row in conn.execute(sql, (day,)):
+            pend.append({"day": day, "kind": kind, "key": row["k"],
+                         "cents": row["c"], "status": row["s"] or "sem nota"})
+    return pend
+
+
 def day_totals(conn: sqlite3.Connection, day: str) -> dict:
     """The day's money, split by how it was paid.
 
@@ -300,8 +348,8 @@ def declared_totals(conn: sqlite3.Connection, ambiente: str,
                     since: str | None = None, until: str | None = None) -> dict:
     """Authorized, cancelled, substituted and net-declared money.
 
-    `since`/`until` bound `date(created_at)` inclusively, which for every
-    automated path is the nota's `dCompet` — emission is same-day (§4.2), so
+    `since`/`until` bound the local date of `created_at` inclusively (`_local`:
+    the column is UTC), which for every automated path is the nota's `dCompet` — emission is same-day (§4.2), so
     the window is a fiscal competência and not merely a report filter. The
     monthly extrato passes both; every other caller passes at most `since`.
 
@@ -326,10 +374,10 @@ def declared_totals(conn: sqlite3.Connection, ambiente: str,
     where = "WHERE i.ambiente = ? AND i.status = 'emitted'"
     params: list = [ambiente]
     if since:
-        where += " AND date(i.created_at) >= ?"
+        where += f" AND {_local('i.created_at')} >= ?"
         params.append(since)
     if until:
-        where += " AND date(i.created_at) <= ?"
+        where += f" AND {_local('i.created_at')} <= ?"
         params.append(until)
     row = conn.execute(
         f"""
@@ -384,7 +432,7 @@ def suspected_duplicates(conn: sqlite3.Connection, ambiente: str,
     params: list = [ambiente]
     extra = ""
     if since:
-        extra = " AND date(r.created_at) >= ?"
+        extra = f" AND {_local('r.created_at')} >= ?"
         params.append(since)
     return conn.execute(
         f"""
@@ -395,7 +443,7 @@ def suspected_duplicates(conn: sqlite3.Connection, ambiente: str,
                        WHERE w.ambiente = r.ambiente AND w.kind = 'wash'
                          AND w.status = 'emitted'
                          AND w.total_cents = r.total_cents
-                         AND date(w.created_at) = date(r.created_at))
+                         AND {_local('w.created_at')} = {_local('r.created_at')})
           AND NOT EXISTS (SELECT 1 FROM nota_eventos ev
                            WHERE ev.ambiente = r.ambiente
                              AND ev.chave_acesso = r.chave_acesso)
@@ -451,7 +499,8 @@ def extrato_mes(conn: sqlite3.Connection, ambiente: str, mes: str,
     nothing.
 
     **The two halves are keyed on different dates, deliberately.** Declared
-    notas are grouped by their own competência (`date(created_at)`); undeclared
+    notas are grouped by their own competência (`created_at` in local time,
+    `_local`); undeclared
     money is grouped by the day of the *sale*. Forcing both onto one date would
     make one of them lie — a sale on the 31st invoiced after midnight belongs
     to the tenant's takings for the old month and to the fiscal period of the
@@ -469,16 +518,16 @@ def extrato_mes(conn: sqlite3.Connection, ambiente: str, mes: str,
     piso = max(primeiro, since) if since else primeiro
 
     declaradas = conn.execute(
-        """
+        f"""
         SELECT i.n_dps, i.kind, i.total_cents, i.chave_acesso, i.descricao,
-               date(i.created_at) AS dia, i.tomador_cpf, i.tomador_cnpj,
+               {_local('i.created_at')} AS dia, i.tomador_cpf, i.tomador_cnpj,
                ev.tipo AS evento
           FROM invoices i
           LEFT JOIN (SELECT ambiente, chave_acesso, MIN(tipo) AS tipo
                        FROM nota_eventos GROUP BY ambiente, chave_acesso) ev
                  ON ev.ambiente = i.ambiente AND ev.chave_acesso = i.chave_acesso
          WHERE i.ambiente = ? AND i.status = 'emitted'
-           AND date(i.created_at) BETWEEN ? AND ?
+           AND {_local('i.created_at')} BETWEEN ? AND ?
          ORDER BY i.n_dps
         """,
         (ambiente, primeiro, ultimo),
@@ -565,8 +614,8 @@ def meses_com_movimento(conn: sqlite3.Connection, ambiente: str) -> list[str]:
     exactly the month the tenant most needs offered to them.
     """
     linhas = conn.execute(
-        """
-        SELECT DISTINCT strftime('%Y-%m', created_at) AS mes
+        f"""
+        SELECT DISTINCT {_local('created_at', '%Y-%m')} AS mes
           FROM invoices WHERE ambiente = ? AND status = 'emitted'
         UNION
         SELECT DISTINCT substr(day, 1, 7) FROM transactions

@@ -41,6 +41,19 @@ class Abortar(Exception):
     """Stop the wizard. The message is for him, in his words."""
 
 
+class JanelaFechada(Abortar):
+    """The window was closed: there is nobody left to ask anything."""
+
+
+class InstalacaoExistente(Abortar):
+    """A configured installation is already here. Never offer to remove the
+    program from this stop (plano-0.1.5 §1.4)."""
+
+
+RETOMAR = ("Para terminar depois, abra Iniciar > AutoNF > "
+           "Assistente de instalação.")
+
+
 class Voltar(Exception):
     """He asked to go back one step (plano-0.1.5 §1.3). Raised by a console
     question; `Assistente.rodar` re-runs the step before. Nothing has been
@@ -257,7 +270,8 @@ class Assistente:
     def __init__(self, console: Console | None = None, *,
                  consultar_cnpj=cnpj_mod.consultar, sefin=None,
                  cliente_erp=None, hoje: date | None = None,
-                 instalar_servico=None):
+                 instalar_servico=None, desinstalador: Path | None = None,
+                 servico_existe=None):
         self.c = console or Console()
         self.p = Plano()
         self._consultar_cnpj = consultar_cnpj
@@ -265,6 +279,13 @@ class Assistente:
         self._cliente_erp = cliente_erp     # tests: (cfg) -> fake ERP client
         self._hoje = hoje or date.today()
         self._instalar_servico = instalar_servico
+        # Where Windows' uninstaller is (`desinstalacao.localizar`); None
+        # where there is none (development, tests): removal is not offered.
+        self._desinstalador = desinstalador
+        self._servico_existe = servico_existe or (lambda: False)
+        # Set when he chose to remove the program. The caller runs the
+        # uninstaller once its window is gone (`desinstalacao.iniciar`).
+        self.remover = False
         self._tmp: Path | None = None
         self._pfx_gravado: bytes = b""
         self._env_antes: dict[str, str] | None = None
@@ -340,8 +361,8 @@ class Assistente:
             "  - o usuário e a senha da VendPago;\n"
             "  - a chave de acesso (50 caracteres) de uma nota que você já emitiu "
             "pelo Emissor Nacional (nfse.gov.br);\n"
-            "  - um aplicativo autenticador no celular (Google Authenticator, "
-            "Microsoft Authenticator...).\n\n"
+            "  - se quiser (recomendado), um aplicativo autenticador no celular "
+            "(Google Authenticator, Microsoft Authenticator...).\n\n"
             "Deixe este computador LIGADO até o fim do dia, todos os dias. "
             "As recargas de carteira só podem ser lidas no próprio dia: as "
             "feitas com o computador desligado ficam sem nota e precisam ser "
@@ -768,7 +789,9 @@ class Assistente:
     def login(self) -> None:
         from washfiscal.admin import auth, inscricao
         self.c.mostrar(f"\n{NEGRITO}8. Seu acesso ao painel{NORMAL}")
-        self.p.usuario = self.c.perguntar("Nome de usuário", "admin")
+        # The panel on this PC asks only the password (washfiscal
+        # 2026.12.17.1): the name is fixed, recorded in the audit, never typed.
+        self.p.usuario = "admin"
         while True:
             s1 = self.c.senha(f"Senha (mínimo {inscricao.SENHA_MINIMA} caracteres)")
             if len(s1) < inscricao.SENHA_MINIMA:
@@ -780,9 +803,11 @@ class Assistente:
             break
         self.p.senha_hash = auth.hash_password(s1)
         self.c.mostrar(
-            "\nAgora o aplicativo autenticador. Ele é obrigatório para passar à "
-            "produção; na homologação é opcional, mas configure já.")
-        if not self.c.confirmar("Configurar o autenticador agora?", True):
+            "\nAplicativo autenticador: além da senha, o painel passa a pedir o "
+            "código de 6 números do celular. É opcional, porque o painel só abre "
+            "neste computador; dá para ligar ou desligar depois em "
+            "Configuração > Acesso.")
+        if not self.c.confirmar("Usar aplicativo autenticador (recomendado)", False):
             self.p.totp = ""
             return
         segredo_totp = auth.new_totp_secret()
@@ -828,7 +853,7 @@ class Assistente:
             ("Página do cliente", p.portal.get("empresa_nome", "")),
             ("Logotipo", "o da empresa" if p.logo else "genérico"),
             ("Termo", "aceito" if p.termo_aceito else "não aceito"),
-            ("Login", f"{p.usuario}, autenticador "
+            ("Login", "só a senha, autenticador "
                       f"{'configurado' if p.totp else 'NÃO configurado'}"),
             ("Ambiente", "HOMOLOGAÇÃO (nenhuma nota de verdade é emitida)"),
         ])
@@ -873,7 +898,8 @@ class Assistente:
         from washfiscal.admin import certificado, credenciais, inscricao, termo
         if (locais.pasta_dados() / "washfiscal.db").exists() \
                 or locais.arquivo_env().exists():
-            raise Abortar("Já existe uma instalação neste computador. O "
+            raise InstalacaoExistente(
+                          "Já existe uma instalação neste computador. O "
                           "assistente não instala por cima de uma instalação "
                           "existente; nada foi alterado.")
         self._limpar()
@@ -942,6 +968,35 @@ class Assistente:
         finally:
             self.c.pode_voltar = False
 
+    def _depois_de_parar(self) -> None:
+        """After a cancel or a failure: keep the program (default) or remove
+        it (plano-0.1.5 §1.4).
+
+        Never removes anything by itself, and never when an AutoNF service
+        exists: a cancel button must not be able to take a working
+        installation away. Removing runs Windows' own uninstaller, which asks
+        again and never touches the data folder (CONTRACT §4.2b).
+        """
+        self.c.pode_voltar = False
+        if self._desinstalador is None or self._servico_existe():
+            self.c.mostrar(RETOMAR)
+            return
+        self.c.mostrar("O programa continua instalado neste computador, sem "
+                       "nada configurado e sem nada rodando.")
+        try:
+            i = self.c.escolher(
+                "O que fazer agora",
+                ["Deixar instalado para terminar depois",
+                 "Remover o AutoNF deste computador"], padrao=0)
+        except (Abortar, KeyboardInterrupt, EOFError):
+            i = 0
+        if i == 1:
+            self.remover = True
+            self.c.mostrar("O desinstalador do Windows vai abrir; confirme "
+                           "nele para remover o programa.")
+        else:
+            self.c.mostrar(RETOMAR)
+
     def rodar(self) -> int:
         try:
             self.boas_vindas()
@@ -954,11 +1009,15 @@ class Assistente:
                     raise Abortar("Instalação cancelada. Nada foi gravado.")
                 self._corrigir(acao)
             self.aplicar()
-        except Abortar as exc:
+        except (JanelaFechada, InstalacaoExistente) as exc:
             self.c.mostrar(f"\n{VERMELHO}{exc}{NORMAL}")
             return 1
+        except Abortar as exc:
+            self.c.mostrar(f"\n{VERMELHO}{exc}{NORMAL}")
+            self._depois_de_parar()
+            return 1
         except KeyboardInterrupt:
-            self.c.mostrar("\nInterrompido. Nada foi gravado.")
+            self.c.mostrar(f"\nInterrompido. Nada foi gravado. {RETOMAR}")
             return 1
         finally:
             self._limpar()

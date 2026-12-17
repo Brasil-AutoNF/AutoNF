@@ -2339,9 +2339,14 @@ argument for keeping a copy of this database, and it is a different argument
 from disaster recovery.
 
 **The halves are keyed on different dates, deliberately.** Declared notas are
-grouped by `date(created_at)`, which for every automated path *is* the
-competência — emission is same-day, so `dCompet` and the creation date cannot
-disagree (§4.2). Undeclared money is grouped by the day of the sale. Forcing
+grouped by the *local* date of `created_at` (`ledger._local`), which for every
+automated path *is* the competência — emission is same-day, so `dCompet` and the
+creation date cannot disagree (§4.2). The column is UTC (`datetime('now')`), so
+`date(created_at)` is not that date: until 2026-12-09 every nota issued from
+21:00 to 23:59 local was counted on the next day, in the audit view, the
+extrato, the duplicate worklist and the MCP (September 2026 read R$ 7.942,70
+for a competência of R$ 7.996,40). Any new query that buckets notas by day or
+month goes through `_local`, never `date()`. Undeclared money is grouped by the day of the sale. Forcing
 both onto one date would make one of them wrong: a sale on the 31st invoiced
 after midnight belongs to the tenant's takings for the old month and to the
 fiscal period of the new one. The page states the rule in its footer instead of
@@ -2430,6 +2435,123 @@ are set outside the panel — §4.9 keeps the login and `.env` off every web for
 and a link that leads somewhere unable to change the thing is worse than none.
 When `docs/onboarding.md` §7 lands, `login` is the item first-run enrolment
 reports into.
+
+### 4.9b Owner audit over MCP (`admin/mcp.py`, `mcp-serve`)
+
+Built 2026-12-08 on the operator's request: an AI chat (Meta's Muse was the
+one in mind, Claude works the same way) that can answer the owner's audit
+questions. **Owner side only.** A client-facing WhatsApp bot that sends a
+client their nota is a separate, later decision with its own privacy work
+(§4.7's `/privacidade` would have to say so).
+
+It is a remote MCP server: one route, `POST /mcp`, JSON-RPC answered as
+`application/json`, stateless, no server-initiated stream (`GET` is 405).
+Stdlib only (§8.7); the official SDK's dependency tree is not worth one POST
+route on an appliance. Five tools, every one `readOnlyHint`:
+`resumo` (sales vs notas per day and the declared money), `pendencias` (the
+"is it all declared?" answer: `nao_declarado`, sales with no authorized nota,
+held sales, suspected duplicates), `buscar_nota` (by CPF/CNPJ, número, day,
+amount), `extrato` (the month, as `ledger.extrato_mes`) and `saude`.
+
+Four rules, none optional:
+
+1. **It reads and never acts.** Everything §4.9 forbids an admin page is
+   forbidden here, and more: no write to `washfiscal.db` (opened `mode=ro` per
+   call), no marker, no `solicitacoes`, no probe of any external system. The
+   panel's acts (identify, cancel, alíquota, certificate) stay on the panel
+   behind both factors. The reader is a model that can be prompt-injected by
+   whatever text it reads; it must not be able to move money or attach a CPF.
+   A test enumerates the write primitives the module may not contain.
+2. **Masking happens here, never in the model.** The answer goes to a third
+   party. CPF/CNPJ keep three digits (`portal.mask_documento`), a name keeps
+   its first word and the last one's initial, the chave keeps its last eight
+   digits (a full chave opens the nota at the consulta pública, tomador
+   included), SEFIN's response is reduced to its error codes, and **no dedup
+   key leaves**: a recharge's carries the client's name. No DANFSe, no XML.
+   A document typed into `buscar_nota` is matched, never echoed and never
+   logged (§4.7, §7); the log line names the tool only.
+3. **§4.9's money rules hold.** One ambiente, the active one, named in every
+   answer, with "sem valor fiscal" outside produção; declared money is always
+   authorized, cancelled, net and substituted, never one number.
+   `ledger.pendencias_dia` is shared with the panel so the two cannot
+   disagree about what is pending.
+4. **No token, no ledger.** One bearer token, stored as its SHA-256 in
+   `WASHFISCAL_MCP_TOKEN_SHA256`, minted by `washfiscal mcp-token`, which
+   prints the token and the line and never writes `.env` (`admin-senha`'s
+   reason). Unset or malformed means 503 on every request; a wrong token is
+   401 through the panel's `auth.Throttle`, keyed like `audit_view._who`.
+
+**One factor, deliberately, and why that is not §4.9's produção rule
+broken.** The panel needs two factors in produção because it reaches the A1,
+the alíquota, whose CPF goes on a nota and what leaves the statement. This
+surface reaches none of that: it reads masked figures. What a stolen token
+yields is the masked ledger, and the remedy is a new `mcp-token` and a
+restart. If a tool ever gains an act, that premise is gone and so is this
+paragraph. A client that needs OAuth (Claude's web connectors) is the next
+step, not a reason to weaken the token. That step exists since 2026-12-16 for
+AutoNF only (§4.9c): OAuth is a *second* way in, answered only while the
+owner's "Conectar ao Muse" connection is on, and every rule above holds for a
+token minted that way.
+
+`mcp-serve` binds `127.0.0.1:8394` and the launcher starts it
+unconditionally (it answers 503 until a token exists). It is public only
+once a tunnel hostname points at it, and that route is the operator's to add.
+
+### 4.9c AutoNF's local panel (`auth.painel_local`, operator 2026-12-16)
+
+AutoNF (the Windows self-install edition) runs the panel on the owner's own
+computer, bound to loopback, with no tunnel in front of it. The AutoNF
+service sets `WASHFISCAL_PAINEL_LOCAL=1`; **on the box and the VPS it is never
+set and nothing in this section exists there** (the pages and POSTs below are
+404, the menu does not link them; tested both ways in
+`tests/test_autonf_local.py`). `audit_view.build` refuses to start with the
+flag on any non-loopback host.
+
+1. **The authenticator is optional there.** `exige_segundo_fator` is false on
+   the local panel: produção asks for the password only, unless the owner
+   enrolled an authenticator (the wizard offers it, unchecked; the panel's
+   `/acesso` turns it on with the QR, the password and a first code, and off
+   with the password and a current code). Once enrolled it is always
+   demanded (`Credentials.check` is unchanged). Reason: the panel is not
+   reachable from outside that computer, and an owner locked out of a phone
+   app is a laundromat that stops invoicing. The box/VPS rule (§4.9: two
+   factors in produção) is unchanged. On the local panel the login asks
+   only the password: there is one login, the installer's, and the server
+   supplies its name.
+2. **Produção is scheduled from the panel, never written by it.** §4.9's
+   "no admin path writes `.env`" holds: `/producao` writes a *request*,
+   `dados/virada-producao.json` (version, CNPJ, `agendada_para` = the next
+   local midnight, `emit_since` = that date), after the checkbox "Li e
+   entendi", the password (and code if enrolled) and a green
+   `virada.motivos` (local panel, still homologação, policy
+   per_transaction, and pronto's certificate, termo, feed, fiscal, alíquota
+   and portal items). While anything is missing the page still shows the
+   warning and the caveats, then each missing item with the page that fixes
+   it (an alíquota from the installer is still confirmed on `/aliquota`,
+   §4.4c). The AutoNF supervisor applies the request through
+   `virada.efetiva` when it builds the children's environment, which returns
+   the override only once the midnight has passed and only for a marker that
+   checks out (CNPJ, version, a local midnight, `emit_since` equal to that
+   date — a hand-edited earlier `emit_since` switches nothing). Cancelling
+   is possible until midnight (the marker is moved aside, never deleted);
+   after it there is no way back short of reinstalling. **§3 is not
+   weakened:** `EMIT_SINCE` is the switch date, so no sale from before it is
+   ever invoiced in produção, and homologação rows keep their stamp (§4.2c).
+   Every act (schedule, cancel, authenticator on/off, Muse on/off/new
+   password) is appended to `dados/auditoria-painel.jsonl`.
+3. **"Conectar ao Muse"** turns on OAuth on `mcp-serve` (§4.9b) and the
+   AutoNF service runs a Cloudflare quick tunnel to the MCP port only — never
+   to the panel. The page shows the tunnel address (it changes on every
+   restart; the supervisor records it in `dados/muse-tunel.json`) and a
+   generated connection password, with copy buttons, "Testar conexão" and the
+   Muse steps. The password is made on the first visit and shown while the
+   connection is still off (it opens nothing until it is on, and switching on
+   keeps it); the address is explained there, since a quick tunnel's exists
+   only once it runs. OAuth: dynamic registration accepts only the Muse's and
+   Claude's callback addresses (`muse.RETORNOS`), `/authorize` asks the
+   connection password through the panel's `auth.Throttle`, PKCE S256 is
+   mandatory, codes live minutes in memory, tokens are stored as hashes only,
+   and a new password or turning it off revokes every token. Off by default.
 
 ## 5. Data model (who writes what)
 
@@ -2864,6 +2986,9 @@ HAOS box in the laundromat  (reached over SSH on a private network)
 └── add-on local_washfiscal   (source: /mnt/data/supervisor/apps/local/washfiscal)
     ├── daemon        python -m washfiscal daemon           (ingest+emit)
     ├── portal        python -m washfiscal portal-serve     127.0.0.1:8392
+    ├── audit         python -m washfiscal audit-serve      127.0.0.1:8393
+    ├── mcp           python -m washfiscal mcp-serve        127.0.0.1:8394
+    │                 (§4.9b; 503 until WASHFISCAL_MCP_TOKEN_SHA256 is set)
     └── cloudflared   own tunnel: nfse.… → 8392
         (api.… → 8391 was the Stone Pix webhook, removed 2026-08-14 §4.6;
          the route is deleted, api.… NXDOMAIN as verified 2026-09-14)
@@ -2930,10 +3055,11 @@ HAOS box in the laundromat  (reached over SSH on a private network)
 
   **The cap is not optional.** `/data` rides inside the weekly HA backup next
   to a 3 MB database, on an appliance nobody watches: `WASHFISCAL_LOG_MAX_MB`
-  (default 1) × `WASHFISCAL_LOG_BACKUPS` + 1 (default 3) × 4 streams = a hard
-  **16 MB ceiling**, which at the observed ~20 KB/day holds over a year. (It
+  (default 1) × `WASHFISCAL_LOG_BACKUPS` + 1 (default 3) × 5 streams = a hard
+  **20 MB ceiling**, which at the observed ~20 KB/day holds over a year. (It
   was 12 MB across three streams between the webhook receiver's removal — §4.6
-  — and `audit-serve` being given its own file.)
+  — and `audit-serve` being given its own file, and 16 MB until `mcp-serve`
+  got one too, 2026-12-08, §4.9b.)
   `washfiscal status` reports the current size against that ceiling under
   `logs`, so "bounded" is checkable rather than assumed;
   `WASHFISCAL_LOG_DIR=` (empty) switches file logging off. Logging must never
@@ -3457,6 +3583,10 @@ doubles as a SEFIN↔DB consistency audit on a healthy system. Full runbook:
   rendering the XML that is actually built (§4.9). Never serve the ledger without
   the login except behind `--sem-login` on loopback, and never tell a failed
   login which factor was wrong (§4.9).
+- Never give the MCP server (`admin/mcp.py`) a write path, an act, or a
+  probe; never let a full CPF/CNPJ, a full name, a full chave, a dedup key or
+  SEFIN's raw response leave through it; never log a tool's arguments; never
+  serve it without the token (§4.9b).
 - Never make the login credentials web-**editable**. `/inscrever` may create one
   where none exists and nothing may ever change, reset or recover one that does
   — the route requires the login's absence, a session is proof of its presence,

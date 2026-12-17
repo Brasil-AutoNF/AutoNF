@@ -29,6 +29,8 @@ like that.
 """
 from __future__ import annotations
 
+from . import formato
+
 import html
 from datetime import date, datetime
 
@@ -234,7 +236,7 @@ def _config(cfg: Config) -> str:
     by looking for a field that is not there.
     """
     itens = [
-        ("CNPJ do prestador", cfg.cnpj, False),
+        ("CNPJ do prestador", formato.documento(cfg.cnpj), False),
         ("município de emissão (IBGE)", cfg.cod_municipio, False),
         ("série do DPS", cfg.serie_dps, False),
         ("emissão automática desde", cfg.emit_since or "— (não definida)", False),
@@ -244,13 +246,13 @@ def _config(cfg: Config) -> str:
         ("município da prestação (IBGE)",
          cfg.cod_municipio_prestacao or "— (o mesmo da emissão)", True),
         ("regime de apuração no Simples", _regime(cfg.reg_ap_trib_sn), True),
-        ("alíquota do Simples Nacional", f"{cfg.aliquota_sn}%", True),
+        ("alíquota do Simples Nacional", formato.percentual(cfg.aliquota_sn), True),
         ("descrição — lavagem", cfg.descricao_servico, True),
         ("descrição — recarga", cfg.descricao_recarga, True),
     ]
     linhas = "".join(
         f"<tr><th>{html.escape(k)}</th><td>{html.escape(str(v))}</td>"
-        f'<td class="ed">{"editável no painel" if editavel else "só por SSH"}'
+        f'<td class="ed">{"editável no painel" if editavel else "definido na instalação"}'
         "</td></tr>"
         for k, v, editavel in itens)
     return f'<table class="dps">{linhas}</table>'
@@ -266,11 +268,10 @@ def render(cfg: Config, css: str) -> str:
     exemplos = blocos(cfg)
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — emissão</title><style>{css}{EXTRA_CSS}
+<title>Painel: emissão</title><style>{css}{EXTRA_CSS}
 </style></head><body><main>
 <h1>Emissão de notas</h1>
-<p class="note"><a href="/">← voltar para o início</a> ·
-<a href="/configuracao">alterar estes dados</a></p>
+<p class="note"><a href="/configuracao">alterar estes dados</a></p>
 {banner}
 <div class="erro">Pré-visualização — <b>não é documento fiscal</b>. Nada nesta
 página foi emitido, e nenhuma delas tem chave de acesso: a chave só existe

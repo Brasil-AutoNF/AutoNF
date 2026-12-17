@@ -334,7 +334,7 @@ def _confirmacao(cfg) -> str:
              '<input id="s" name="senha" type="password"'
              ' autocomplete="current-password">')
     if auth.sem_segundo_fator(cfg.data_dir):
-        return f'<p class="note">{html.escape(auth.SEM_FATOR_NOTA)}</p>{senha}'
+        return f'<p class="note">{html.escape(auth.nota_sem_fator())}</p>{senha}'
     return (senha + '<label for="c">código do aplicativo</label>'
             '<input id="c" name="codigo" inputmode="numeric"'
             ' autocomplete="one-time-code" maxlength="6" pattern="[0-9]*">')
@@ -370,7 +370,7 @@ def render_pagina(css: str, cfg, aceite: "Aceite | None", erro: str = "",
 
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — termo</title><style>{css}</style></head><body><main>
+<title>Painel: termo</title><style>{css}</style></head><body><main>
 <h1>Termo de responsabilidade</h1>
 <p class="note"><a href="/comecar">← voltar para o que falta configurar</a></p>
 {avisos}

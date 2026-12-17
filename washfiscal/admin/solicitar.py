@@ -45,7 +45,7 @@ def _page(titulo: str, corpo: str) -> str:
     from .audit_view import CSS
     return (f'<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,'
-            f'initial-scale=1"><title>WashFiscal — {html.escape(titulo)}'
+            f'initial-scale=1"><title>Painel: {html.escape(titulo)}'
             f'</title><style>{CSS}</style></head><body><main>{corpo}'
             f'</main></body></html>')
 
@@ -70,7 +70,7 @@ def _credenciais(cfg: Config) -> str:
              '<input id="s" name="senha" type="password" '
              'autocomplete="current-password">')
     if auth.sem_segundo_fator(cfg.data_dir):
-        return f'<p class="note">{html.escape(auth.SEM_FATOR_NOTA)}</p>{senha}'
+        return f'<p class="note">{html.escape(auth.nota_sem_fator())}</p>{senha}'
     return (senha
             + '<label for="c">código do aplicativo</label>'
               '<input id="c" name="codigo" inputmode="numeric" '
@@ -129,8 +129,6 @@ def render_identificar(cfg: Config, erro: str = "", ok: str = "",
     f = form or {}
     return _page("identificar cliente", f"""
 <h1>Identificar um cliente na nota</h1>
-<p class="note"><a href="/">← voltar para o início</a> ·
-<a href="/cancelar">registrar nota cancelada à mão</a></p>
 {_avisos(erro, ok)}
 <div class="erro"><strong>Só preencha esta página a pedido do cliente.</strong>
 <p>O CPF de um cliente só vai na nota quando ele pediu para ser identificado.
@@ -176,8 +174,6 @@ def render_cancelar(cfg: Config, erro: str = "", ok: str = "",
         f'{_TIPO_ROTULO[t]}</option>' for t in ledger.EVENTO_TIPOS)
     return _page("nota cancelada à mão", f"""
 <h1>Registrar nota cancelada ou substituída</h1>
-<p class="note"><a href="/">← voltar para o início</a> ·
-<a href="/identificar">identificar um cliente</a></p>
 {_avisos(erro, ok)}
 <div class="erro"><strong>Esta página não cancela nada.</strong>
 <p>Ela apenas <em>registra</em> um cancelamento ou uma substituição que você já

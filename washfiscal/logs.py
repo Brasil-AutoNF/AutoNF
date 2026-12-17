@@ -13,7 +13,7 @@ sits inside the weekly Home Assistant backup next to a 3 MB database, on an
 appliance in a laundromat with nobody watching its disk. So the budget is a
 **hard ceiling**, not merely rotation: one file per process,
 `WASHFISCAL_LOG_MAX_MB` each (default 1) with `WASHFISCAL_LOG_BACKUPS`
-rotations (default 3), over at most four streams — **16 MB**, and at the
+rotations (default 3), over at most five streams — **20 MB**, and at the
 observed volume (~20 KB/day) the daemon's four files hold well over a year.
 `WASHFISCAL_LOG_DIR=` (empty) switches file logging off entirely.
 
@@ -54,6 +54,8 @@ _STREAMS = {
     "daemon": "daemon",
     "portal-serve": "portal",
     "audit-serve": "audit",
+    # Its own file for the audit one's reason: every refused token is here.
+    "mcp-serve": "mcp",
 }
 # The long-running streams plus the shared one-shot log every other command
 # (status, audit, recon, bind…) writes to.

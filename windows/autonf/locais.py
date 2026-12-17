@@ -38,6 +38,7 @@ CONTA_SERVICO = f"NT SERVICE\\{SERVICO}"
 
 PORTA_PORTAL = 8392
 PORTA_PAINEL = 8393
+PORTA_MCP = 8394        # `mcp-serve`, reached from outside only by the Muse tunnel
 
 
 def sid_de_servico(nome: str) -> str:
@@ -124,3 +125,24 @@ def arquivo_bandeja() -> Path:
 
 def caminho_pfx() -> Path:
     return pasta_dados() / "certificado.pfx"
+
+
+EXE_CLOUDFLARED = "cloudflared.exe"
+
+
+def caminho_cloudflared() -> Path | None:
+    """The `cloudflared` the installer ships beside `autonf.exe` (spec item 3,
+    operator 2026-12-16). None outside a frozen install, where the Muse
+    tunnel simply does not start."""
+    import sys
+    teste = os.environ.get("AUTONF_CLOUDFLARED", "").strip()
+    if teste:
+        return Path(teste)
+    if not getattr(sys, "frozen", False):
+        return None
+    p = Path(sys.executable).with_name(EXE_CLOUDFLARED)
+    return p if p.is_file() else None
+
+
+def arquivo_log_tunel() -> Path:
+    return pasta_dados() / "logs" / "cloudflared.log"

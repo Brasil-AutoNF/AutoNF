@@ -7,7 +7,7 @@ the window, then waits for the answer. So the window cannot drift from the
 console wizard or from its tests: there is one set of steps.
 
 Closing the window mid-way is the console's Ctrl+C: the waiting question
-raises `Abortar`, `Assistente.rodar` cleans its temporary folder, and nothing
+raises `JanelaFechada`, `Assistente.rodar` cleans its temporary folder, and nothing
 was written (§5.5).
 
 Runs elevated (`autonf-configurar.exe` carries a requireAdministrator
@@ -24,7 +24,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .assistente import Abortar, Console, Voltar
+from .assistente import Console, JanelaFechada, Voltar
 
 FECHADA = object()
 # What the page answers when "Voltar" is pressed. Not a string anything typed
@@ -111,7 +111,7 @@ class Ponte:
         while True:
             ident, valor = self._respostas.get()
             if ident is FECHADA:
-                raise Abortar("Janela fechada. Nada foi gravado.")
+                raise JanelaFechada("Janela fechada. Nada foi gravado.")
             if ident == self._seq:
                 return valor
 
@@ -228,24 +228,32 @@ def _pagina() -> str:
 def rodar() -> int:
     import webview
 
-    from . import servico_windows
+    from . import desinstalacao, servico_windows
     from .assistente import Assistente
     import os
 
     ponte = Ponte()
     api = Api(ponte)
     instalar = servico_windows.instalar if os.name == "nt" else None
+    desinstalador = desinstalacao.localizar()
     resultado: dict = {}
 
     def assistente():
+        a = Assistente(ConsoleJanela(ponte), instalar_servico=instalar,
+                       desinstalador=desinstalador,
+                       servico_existe=servico_windows.existe)
         try:
-            resultado["codigo"] = Assistente(
-                ConsoleJanela(ponte), instalar_servico=instalar).rodar()
+            resultado["codigo"] = a.rodar()
         except Exception as exc:          # shown, never a silent window
             ponte.publicar({"t": "msg", "html": ansi_para_html(
                 f"\x1b[31mErro inesperado: {exc}\x1b[0m")})
             resultado["codigo"] = 1
+        resultado["remover"] = a.remover
         ponte.fim = resultado["codigo"]
+        if a.remover:
+            # The window goes first: the uninstaller cannot delete a program
+            # that still has it open.
+            janela.destroy()
 
     trabalho = threading.Thread(target=assistente, daemon=True)
     janela = webview.create_window(
@@ -256,5 +264,7 @@ def rodar() -> int:
     webview.start(trabalho.start)
     ponte.fechar()
     trabalho.join(timeout=30)       # let `rodar` remove its temporary folder
+    if resultado.get("remover") and desinstalador is not None:
+        desinstalacao.iniciar(desinstalador)
     return resultado.get("codigo", 1)
 

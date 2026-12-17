@@ -83,11 +83,15 @@ def test_the_strip_never_takes_the_themes_colours():
 
 
 def test_a_menu_link_for_every_page_that_exists(server):
+    """On the box and the VPS the AutoNF-only pages are neither linked nor
+    served (`casca.SO_LOCAIS`, `auth.painel_local`)."""
     token = _entrar(server)
     for _rotulo, href, _caminhos, sub in casca.SECOES:
         for h in (href, *(h for _r, h in sub)):
             status, _, _ = get(server, h, token=token)
-            assert status == 200, h
+            assert status == (404 if h in casca.SO_LOCAIS else 200), h
+    _, corpo, _ = get(server, "/configuracao", token=token)
+    assert not any(f'href="{h}"' in corpo for h in casca.SO_LOCAIS)
 
 
 # --- Início ------------------------------------------------------------------
@@ -207,3 +211,35 @@ def test_a_draft_says_it_is_a_draft_wherever_it_is_shown():
     assert "Rascunho, a confirmar com o contador" in pagina
     for e in explicacoes.EXPLICACOES.values():
         assert e["titulo"] in pagina
+
+
+@pytest.mark.parametrize("pagina", ("/saude", "/extrato", "/conferencia",
+                                    "/emissao", "/configuracao"))
+def test_the_ambiente_is_said_once_per_page(server, pagina):
+    """The strip says it; the page's own box would only repeat it."""
+    token = _entrar(server)
+    _, body, _ = get(server, pagina, token=token)
+    texto = re.sub(r"<style>.*?</style>", "", body, flags=re.S)
+    assert texto.count("HOMOLOGAÇÃO") == 1, pagina
+
+
+def test_a_box_that_says_more_than_the_strip_is_kept(tmp_path):
+    cfg = replace(make_cfg(tmp_path), ambiente="producao")
+    pagina = ('<html><head></head><body><main>'
+              '<div class="amb producao manter">PRODUÇÃO — o que for salvo '
+              'aqui vale</div><div class="amb producao">PRODUÇÃO — repete'
+              '</div></main></body></html>')
+    out = casca.vestir(pagina, cfg, "/configuracao")
+    assert "o que for salvo aqui vale" in out
+    assert "PRODUÇÃO — repete" not in out
+
+
+def test_the_panel_writes_numbers_as_a_person_reads_them():
+    from washfiscal.admin import formato
+    assert formato.data("2026-12-09") == "09/12/2026"
+    assert formato.data("2026-12-09 18:30:00") == "09/12/2026"
+    assert formato.data("") == ""
+    assert formato.documento("12345678000195") == "12.345.678/0001-95"
+    assert formato.percentual("6.00") == "6,00%"
+    assert audit_view.brl(1234567) == "12.345,67"
+    assert formato.plural(1, "item pendente", "itens pendentes") == "1 item pendente"

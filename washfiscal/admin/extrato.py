@@ -25,6 +25,8 @@ writes neither the database nor a file.
 """
 from __future__ import annotations
 
+from . import formato
+
 import csv
 import html
 import io
@@ -62,7 +64,7 @@ MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
 
 
 def _brl(cents: int) -> str:
-    return f"{cents / 100:,.2f}".replace(",", " ").replace(".", ",")
+    return f"{cents / 100:,.2f}".replace(",", "#").replace(".", ",").replace("#", ".")
 
 
 def _virgula(cents: int) -> str:
@@ -192,7 +194,7 @@ table.ext tr.void td{color:var(--suave);text-decoration:line-through}
 def _linha_declarada(r) -> str:
     ev = SITUACAO.get(r["evento"] or "", "")
     classe = ' class="void"' if r["evento"] == "cancelamento" else ""
-    return (f"<tr{classe}><td class='n'>{r['n_dps']}</td><td>{r['dia']}</td>"
+    return (f"<tr{classe}><td class='n'>{r['n_dps']}</td><td>{formato.data(r['dia'])}</td>"
             f"<td>{html.escape(_tipo(r['kind']))}</td>"
             f"<td class='n'>{_brl(r['total_cents'])}</td>"
             f"<td>{html.escape(ev)}</td>"
@@ -214,12 +216,12 @@ def _nao_declaradas(d: dict) -> str:
         return ("<p class='vazio'>Todo o dinheiro deste mês tem nota "
                 "autorizada.</p>")
     linhas = "".join(
-        f"<tr><td>{r['dia']}</td><td>{html.escape(r['origem'])}</td>"
+        f"<tr><td>{formato.data(r['dia'])}</td><td>{html.escape(r['origem'])}</td>"
         f"<td class='n'>{_brl(r['cents'])}</td><td>sem nota</td>"
         f"<td>{html.escape(str(r['referencia']))}</td></tr>"
         for r in d["sem_nota"])
     linhas += "".join(
-        f"<tr><td>{r['dia']}</td><td>{html.escape(r['origem'])}</td>"
+        f"<tr><td>{formato.data(r['dia'])}</td><td>{html.escape(r['origem'])}</td>"
         f"<td class='n'>{_brl(r['cents'])}</td>"
         f"<td>{html.escape(MOTIVO.get(r['status'], r['status']))}</td>"
         f"<td>nº {r['n_dps']}</td></tr>"
@@ -265,11 +267,10 @@ def render(cfg: Config, css: str, d: dict, meses: list[str]) -> str:
 
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — extrato</title><style>{css}{EXTRA_CSS}</style></head>
+<title>Painel: extrato</title><style>{css}{EXTRA_CSS}</style></head>
 <body><main>
 <h1>Extrato de {mes_por_extenso(d['mes'])}</h1>
-<p class="note">CNPJ {html.escape(cfg.cnpj)} · <a href="/">voltar à
-auditoria</a></p>
+<p class="note">CNPJ {html.escape(formato.documento(cfg.cnpj))}</p>
 {banner}
 <div class="mes">{picker}</div>
 {somas}

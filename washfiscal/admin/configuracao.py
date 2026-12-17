@@ -248,7 +248,7 @@ def _confirmacao(cfg: Config) -> str:
     have accepted the password alone.
     """
     if auth.sem_segundo_fator(cfg.data_dir):
-        return (f'<p class="note">{html.escape(auth.SEM_FATOR_NOTA)}</p>'
+        return (f'<p class="note">{html.escape(auth.nota_sem_fator())}</p>'
                 '<div class="campo"><label for="s">senha</label>'
                 '<input id="s" name="senha" type="password" '
                 'autocomplete="current-password"></div>')
@@ -277,7 +277,9 @@ def render(cfg: Config, css: str, valores: dict[str, str],
     erros = erros or {}
     amb = cfg.ambiente
     banner = (
-        '<div class="amb producao">PRODUÇÃO — o que for salvo aqui vale para '
+        # `manter`: in produção this says something the strip does not
+        # (what is saved here reaches real notas), so the frame keeps it.
+        '<div class="amb producao manter">PRODUÇÃO — o que for salvo aqui vale para '
         'notas com valor fiscal real</div>' if amb == "producao" else
         '<div class="amb homologacao">HOMOLOGAÇÃO — ambiente de teste. '
         'As notas emitidas aqui são <b>sem valor fiscal</b>.</div>')
@@ -319,11 +321,10 @@ autoriza.</div>
 
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — configuração</title>
+<title>Painel: configuração</title>
 <style>{css}{nota_preview.EXTRA_CSS}{importar.EXTRA_CSS}{EXTRA_CSS}</style></head><body><main>
 <h1>Configuração</h1>
-<p class="note"><a href="/">← voltar para o início</a> ·
-<a href="/emissao">ver como as notas saem hoje</a> ·
+<p class="note"><a href="/emissao">ver como as notas saem hoje</a> ·
 <a href="/aliquota">alíquota</a> · <a href="/credenciais">credenciais</a></p>
 {banner}
 {avisos}
@@ -337,8 +338,8 @@ cancelamento ou substituição.</p>
 
 <h2>Dados da empresa (portal do cliente)</h2>
 <p class="note">Isto muda o que a página do cliente e o recibo dizem sobre sua
-empresa. Não altera nenhuma nota: o CNPJ do prestador vem do certificado e do
-<code>.env</code>, nunca daqui.</p>
+empresa. Não altera nenhuma nota: o CNPJ do prestador vem do certificado e da
+instalação, nunca daqui.</p>
 <div class="bloco">{_secao(perfil.CAMPOS_PORTAL, valores, erros)}
 {_cartaz(valores)}</div>
 

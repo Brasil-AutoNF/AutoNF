@@ -41,9 +41,20 @@ def icone(cor: str, lado: int = 64):
     return img
 
 
+DICA_MAX = 127
+
+
 def dica(resumo: dict) -> str:
-    """Windows caps tray tooltips at 127 characters."""
-    return f"AutoNF: {resumo.get('linha', '')}"[:127]
+    """Windows caps tray tooltips at 127 characters. A line that does not fit
+    is cut at a word and says so with "…", never mid-word: "emita à mã" read
+    as a typo, and a cut word can read as a different one."""
+    texto = f"AutoNF: {resumo.get('linha', '')}"
+    if len(texto) <= DICA_MAX:
+        return texto
+    corte = texto[:DICA_MAX - 1]
+    if " " in corte:
+        corte = corte[:corte.rindex(" ")]
+    return corte.rstrip(" ,;:") + "…"
 
 
 def rodar() -> int:

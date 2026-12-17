@@ -43,7 +43,6 @@ def respostas(*, chave=CHAVE, aliquota=None, loja=1, filial=False,
         *([True, *cores] if cores else [None]),  # cores: padrão, ou estas
         *([True, *logo] if logo else [None]),    # logotipo: não, ou estes passos
         termo,                        # aceita o termo
-        None,                         # usuário: admin
         SENHA, SENHA,
         False,                        # autenticador agora? não
         0 if confirma else -1,        # revisão: instalar, ou cancelar
@@ -58,7 +57,7 @@ def arquivo_pfx(tmp_path):
 
 
 def montar(roteiro, *, emp=None, sefin=None, unidades=None, vendas=2,
-           instalar=None):
+           instalar=None, **extra):
     erps = []
 
     def cliente(cfg):
@@ -68,7 +67,7 @@ def montar(roteiro, *, emp=None, sefin=None, unidades=None, vendas=2,
     a = assistente.Assistente(
         roteiro, consultar_cnpj=lambda c: emp or empresa(),
         sefin=sefin or FakeSefin(), cliente_erp=cliente,
-        hoje=date(2026, 11, 29), instalar_servico=instalar)
+        hoje=date(2026, 11, 29), instalar_servico=instalar, **extra)
     return a, erps
 
 
@@ -444,3 +443,95 @@ def test_the_description_shows_what_a_nota_will_say(raiz, arquivo_pfx):
     assert a.rodar() == 0
     assert "Pix em 2026-12-07" in r.texto
     assert "{product}" in r.texto           # the template is explained too
+
+
+# --- cancelling: keep (default) or remove the program (plano-0.1.5 §1.4) ----
+
+DESINSTALADOR = Path("C:/Program Files/AutoNF/unins000.exe")
+PERGUNTA_REMOVER = "O que fazer agora"
+
+
+def test_a_cancel_keeps_the_program_by_default_and_says_where_to_resume(
+        raiz, arquivo_pfx):
+    r = Roteiro(respostas(confirma=False) + [None], arquivo=arquivo_pfx)
+    a, _ = montar(r, desinstalador=DESINSTALADOR)
+    assert a.rodar() == 1
+    assert r.perguntas[-1] == PERGUNTA_REMOVER
+    assert a.remover is False
+    assert "Iniciar > AutoNF > Assistente de instalação" in r.texto
+    assert arquivos(raiz) == []
+
+
+def test_a_cancel_can_ask_for_the_uninstaller_and_writes_nothing(
+        raiz, arquivo_pfx):
+    r = Roteiro(respostas(confirma=False) + [1], arquivo=arquivo_pfx)
+    a, _ = montar(r, desinstalador=DESINSTALADOR)
+    assert a.rodar() == 1
+    assert a.remover is True
+    assert "desinstalador do Windows" in r.texto
+    assert arquivos(raiz) == []
+
+
+def test_a_failure_offers_the_same_choice(raiz, arquivo_pfx):
+    r = Roteiro(["export-pw", True, CHAVE, None], arquivo=arquivo_pfx)
+    a, _ = montar(r, sefin=FakeSefin(nota_xml(cnpj="45333147000131")),
+                  desinstalador=DESINSTALADOR)
+    assert a.rodar() == 1
+    assert "outro CNPJ" in r.texto
+    assert r.perguntas[-1] == PERGUNTA_REMOVER
+    assert a.remover is False
+
+
+def test_removal_is_never_offered_while_a_service_exists(raiz, arquivo_pfx):
+    # The roteiro ends at the review: one more question would fail the test.
+    r = Roteiro(respostas(confirma=False), arquivo=arquivo_pfx)
+    a, _ = montar(r, desinstalador=DESINSTALADOR, servico_existe=lambda: True)
+    assert a.rodar() == 1
+    assert PERGUNTA_REMOVER not in r.perguntas
+    assert a.remover is False
+    assert "Iniciar > AutoNF" in r.texto
+
+
+def test_removal_is_never_offered_over_an_existing_installation(
+        raiz, arquivo_pfx):
+    locais.pasta_dados().mkdir(parents=True)
+    (locais.pasta_dados() / "washfiscal.db").write_bytes(b"nao mexa")
+    r = Roteiro(respostas(), arquivo=arquivo_pfx)
+    a, _ = montar(r, desinstalador=DESINSTALADOR,
+                  instalar=lambda: pytest.fail("instalou"))
+    assert a.rodar() == 1
+    assert "Já existe uma instalação" in r.texto
+    assert PERGUNTA_REMOVER not in r.perguntas
+    assert a.remover is False
+
+
+def test_without_an_uninstaller_removal_is_not_offered(raiz, arquivo_pfx):
+    r = Roteiro(respostas(confirma=False), arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 1
+    assert PERGUNTA_REMOVER not in r.perguntas
+    assert "Iniciar > AutoNF" in r.texto
+
+
+def test_a_closed_window_asks_nothing_more(raiz, arquivo_pfx):
+    class Fechada(Roteiro):
+        def senha(self, rotulo):
+            raise assistente.JanelaFechada("Janela fechada. Nada foi gravado.")
+    r = Fechada([], arquivo=arquivo_pfx)
+    a, _ = montar(r, desinstalador=DESINSTALADOR)
+    assert a.rodar() == 1
+    assert PERGUNTA_REMOVER not in r.perguntas
+    assert a.remover is False
+
+
+def test_the_authenticator_is_offered_unchecked(raiz, arquivo_pfx):
+    """0.1.6: optional, off unless he ticks it (engine CONTRACT §4.9c)."""
+    resp = respostas()
+    i = resp.index(SENHA) + 2
+    resp[i] = None                      # Enter: the default
+    r = Roteiro(resp, arquivo=arquivo_pfx)
+    a, _ = montar(r)
+    assert a.rodar() == 0, r.texto
+    assert "Usar aplicativo autenticador (recomendado)" in r.perguntas
+    from washfiscal.admin import auth
+    assert not auth.Credentials.load(locais.pasta_dados()).dois_fatores

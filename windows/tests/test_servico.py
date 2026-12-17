@@ -353,11 +353,11 @@ def test_a_stop_across_midnight_warns_for_the_rest_of_that_day():
     hoje_8h = datetime(2026, 12, 1, 8, 15, tzinfo=BRT)
     assert estado.registrar_parada(hoje_8h, ontem_18h.timestamp())
     aviso = estado.aviso_parada(hoje_8h + timedelta(hours=3), 7)
-    assert aviso.startswith("Parado de 30/11 18:02 a 01/12 08:15")
+    assert aviso.startswith("Parado 30/11 18:02 a 01/12 08:15")
     assert "recargas" in aviso and "lavagens" not in aviso
     # Today's are still on the ERP's report and the daemon reads them: telling
     # the operator to issue those by hand invites a double declaration.
-    assert "recargas da parada até 30/11 sem nota" in aviso
+    assert "recargas até 30/11 sem nota" in aviso
     r = estado.resumir({"condicoes": {}}, SONDA, avisos=[aviso])
     assert r["cor"] == estado.AMARELO and r["linha"] == aviso
     # The next day it is history, not a warning.
@@ -369,12 +369,34 @@ def test_the_warning_fits_the_tray_tooltip_in_homologacao():
     ate = datetime(2026, 12, 1, 8, 15, tzinfo=BRT)
     estado.registrar_parada(ate, desde.timestamp())
     aviso = estado.aviso_parada(ate, 7)
-    assert "lavagens de mais de 7 dias" in aviso
+    assert "lavagens com +7 dias" in aviso
     r = estado.resumir({"condicoes": {}}, {**SONDA, "ambiente": "homologacao"},
                        avisos=[aviso])
     from autonf import bandeja
+    # Whole, not cut: the instruction is the last words.
+    assert bandeja.dica(r) == "AutoNF: " + r["linha"]
+    assert len(bandeja.dica(r)) <= 127 and r["linha"].endswith("emita à mão")
+
+
+def test_the_overnight_warning_fits_whole_in_homologacao():
+    """0.1.5 cut the 07/12 stop to "emita à mã" (128 characters)."""
+    desde = datetime(2026, 12, 7, 21, 42, tzinfo=BRT)
+    ate = datetime(2026, 12, 8, 8, 34, tzinfo=BRT)
+    estado.registrar_parada(ate, desde.timestamp())
+    aviso = estado.aviso_parada(ate, 7)
+    r = estado.resumir({"condicoes": {}}, {**SONDA, "ambiente": "homologacao"},
+                       avisos=[aviso])
+    from autonf import bandeja
+    assert bandeja.dica(r).endswith("emita à mão")
     assert len(bandeja.dica(r)) <= 127
-    assert "recargas" in bandeja.dica(r)
+
+
+def test_a_line_too_long_for_the_tooltip_is_cut_at_a_word():
+    from autonf import bandeja
+    linha = "palavra " * 30 + "final"
+    d = bandeja.dica({"linha": linha})
+    assert len(d) <= 127 and d.endswith("palavra…")
+    assert bandeja.dica({"linha": "curta"}) == "AutoNF: curta"
 
 
 def test_a_stop_within_the_day_or_a_first_start_is_no_warning():

@@ -224,7 +224,7 @@ function terminar(codigo) {
   const ok = codigo === 0;
   const caixa = el("div", {class: "fim " + (ok ? "ok" : "falha")},
     el("p", {}, ok ? "Pronto. O AutoNF está rodando em homologação: lê as vendas e mostra as notas que emitiria, sem emitir nenhuma nota de verdade."
-                   : "A instalação não foi concluída. Nada foi gravado neste computador."));
+                   : "A instalação não foi concluída. Nada foi gravado neste computador. Para terminar depois, abra Iniciar > AutoNF > Assistente de instalação."));
   const botoes = el("div", {class: "botoes"});
   if (ok) botoes.append(el("button", {class: "pri", onclick: () => { api.abrir_painel(); api.fechar(); }}, "Abrir o painel"));
   botoes.append(el("button", {class: ok ? "" : "pri", onclick: () => api.fechar()}, "Fechar"));

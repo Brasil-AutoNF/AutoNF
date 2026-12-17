@@ -226,7 +226,7 @@ def _qr(uri: str) -> str:
 def _pagina(css: str, titulo: str, corpo: str) -> str:
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — {titulo}</title><style>{css}</style></head><body>
+<title>Painel: {titulo}</title><style>{css}</style></head><body>
 {corpo}
 </body></html>"""
 

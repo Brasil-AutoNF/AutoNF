@@ -16,6 +16,8 @@ Read-only, like every admin path (§4.9).
 """
 from __future__ import annotations
 
+from . import formato
+
 import csv
 import html
 import io
@@ -109,11 +111,10 @@ def render(cfg: Config, css: str, dias: list[dict], mes: str,
 
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — conferência</title><style>{css}{EXTRA_CSS}</style></head>
+<title>Painel: conferência</title><style>{css}{EXTRA_CSS}</style></head>
 <body><main>
 <h1>Conferência de {mes_por_extenso(mes)}</h1>
-<p class="note">CNPJ {html.escape(cfg.cnpj)} · <a href="/">voltar à
-auditoria</a> · <a href="/extrato?mes={mes}">extrato do mês →</a></p>
+<p class="note">CNPJ {html.escape(formato.documento(cfg.cnpj))} · <a href="/extrato?mes={mes}">extrato do mês →</a></p>
 {banner}
 <div class="alvo"><b>Compare a coluna “no adquirente”, dia a dia, com o total
 do portal da sua adquirente.</b> É a única coluna que os dois lados enxergam.

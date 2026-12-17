@@ -35,7 +35,12 @@ def _ace(direito: str, sid: str) -> str:
 
 def sddl_config(sid_servico: str = locais.SID_SERVICO) -> str:
     """Admins write, the service reads. What the panel runs inside the service
-    can therefore never change the ambiente or the cutover (CONTRACT §4.9)."""
+    can therefore never change the ambiente or the cutover (CONTRACT §4.9).
+
+    The one exception the owner has, the panel's "Passar para produção"
+    (engine CONTRACT §4.9c), does not go through here either: it writes a
+    request to `dados`, which the service applies at midnight
+    (`instalacao.virada_efetiva`). This file stays read-only to the service."""
     return ("D:P" + _ace(_TOTAL, SID_SYSTEM) + _ace(_TOTAL, SID_ADMINISTRADORES)
             + _ace(_LEITURA, sid_servico))
 

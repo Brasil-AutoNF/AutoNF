@@ -49,9 +49,15 @@ def main(argv: list[str] | None = None) -> int:
         return _wf(resto)
     if comando == "assistente":
         from .assistente import Assistente
-        from . import servico_windows
+        from . import desinstalacao, servico_windows
         instalar = servico_windows.instalar if os.name == "nt" else None
-        return Assistente(instalar_servico=instalar).rodar()
+        desinstalador = desinstalacao.localizar()
+        a = Assistente(instalar_servico=instalar, desinstalador=desinstalador,
+                       servico_existe=servico_windows.existe)
+        codigo = a.rodar()
+        if a.remover and desinstalador is not None:
+            desinstalacao.iniciar(desinstalador)
+        return codigo
     if comando == "configurar":
         from . import configurar
         return configurar.rodar()

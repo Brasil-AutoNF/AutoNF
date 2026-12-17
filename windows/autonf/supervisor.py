@@ -12,7 +12,14 @@ usable A1 is on disk (an unusable one is a fast crash loop otherwise, since
 - **Everything binds 127.0.0.1.** Nothing on this PC listens to the network;
   a customer-facing portal is published only through a tunnel he sets up
   himself (spec §7, Phase 2).
-- **No cloudflared.** Phase 2.
+- **cloudflared only for the Muse** (operator 2026-12-16, engine CONTRACT
+  §4.9c): `mcp-serve` and a quick tunnel to it run only while the owner's
+  "Conectar ao Muse" is on, and the tunnel points at the MCP port, never the
+  panel or the portal. Its address changes on every start; this writes it to
+  `dados/muse-tunel.json` for the panel.
+- **The produção switch the owner scheduled** takes effect here: once its
+  midnight passes, the children are restarted with the produção environment
+  (`instalacao.virada_efetiva`).
 - **The panel runs only while someone is looking at it.** `audit-serve` is
   started when the window asks (`locais.arquivo_pedido_painel`, touched on open
   and every minute while open) and stopped `PAINEL_OCIOSO_APOS` after the last
@@ -26,7 +33,9 @@ service, and the tray and the window are only views of it.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -46,6 +55,8 @@ BACKOFF_MAXIMO = 300.0
 ESTAVEL_APOS = 600.0
 ESPERA_CERTIFICADO = 30.0
 INTERVALO_ESTADO = 60.0
+INTERVALO_VIRADA = 30.0
+URL_TUNEL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 GRACA_PARADA = 20.0
 PAINEL_OCIOSO_APOS = 20 * 60.0
 
@@ -63,6 +74,7 @@ class Filho:
     argv: list[str]
     precisa_certificado: bool = False
     sob_demanda: bool = False       # runs only while `pedido_recente` says so
+    condicao: callable = None       # runs only while this says so (the Muse)
     proc: subprocess.Popen | None = None
     iniciado_em: float = 0.0
     proximo_inicio: float = 0.0
@@ -79,7 +91,52 @@ def filhos_padrao() -> list[Filho]:
         Filho("audit-serve", base + ["audit-serve", "--host", "127.0.0.1",
                                     "--port", str(locais.PORTA_PAINEL)],
               sob_demanda=True),
+        Filho("mcp-serve", base + ["mcp-serve", "--host", "127.0.0.1",
+                                  "--port", str(locais.PORTA_MCP)],
+              condicao=muse_ligado),
+        *_filho_tunel(),
     ]
+
+
+def muse_ligado() -> bool:
+    from washfiscal.admin import muse
+    return muse.ligado(locais.pasta_dados())
+
+
+def _filho_tunel() -> list[Filho]:
+    """The quick tunnel to `mcp-serve`, and nothing else. What it contacts is
+    on the published list (egresso.py): https://api.trycloudflare.com to get
+    an address, then https://region1.v2.argotunnel.com or
+    https://region2.v2.argotunnel.com to carry it."""
+    exe = locais.caminho_cloudflared()
+    if exe is None:
+        return []
+    return [Filho("cloudflared", [
+        str(exe), "tunnel", "--no-autoupdate",
+        "--logfile", str(locais.arquivo_log_tunel()),
+        "--url", f"http://127.0.0.1:{locais.PORTA_MCP}"], condicao=muse_ligado)]
+
+
+def gravar_tunel(url: str | None, erro: str = "") -> None:
+    """What the Muse page shows. Written whole each time (`replace`)."""
+    from washfiscal.admin import muse
+    destino = locais.pasta_dados() / muse.TUNEL
+    tmp = destino.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"url": url, "erro": erro,
+                               "em": datetime.now().astimezone().isoformat()}),
+                   encoding="utf-8")
+    tmp.replace(destino)
+
+
+def url_no_log(caminho: Path | None = None) -> str | None:
+    """The quick tunnel's address, as cloudflared logs it once connected."""
+    try:
+        texto = (caminho or locais.arquivo_log_tunel()).read_text(
+            encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    achados = URL_TUNEL.findall(texto)
+    return achados[-1] if achados else None
 
 
 def painel_pedido_recente(ocioso_apos: float = PAINEL_OCIOSO_APOS) -> bool:
@@ -139,6 +196,9 @@ class Supervisor:
     _estado_vigia: dict | None = None
     _proximo_estado: float = 0.0
     _parada_verificada: bool = False
+    _virada: tuple | None = None
+    _proxima_virada: float = 0.0
+    _url_tunel: str | None = None
 
     def verificar_parada(self, agora: datetime) -> None:
         """Once per start, before the tray file is first rewritten: its age
@@ -156,18 +216,70 @@ class Supervisor:
                         "período feitas antes de %s não podem ser lidas",
                         parada["desde"], parada["ate"], parada["dia"])
 
+    def conferir_virada(self, agora: float) -> None:
+        """Restart every child once the scheduled produção takes effect, so
+        none keeps running with the homologação environment."""
+        if agora < self._proxima_virada:
+            return
+        self._proxima_virada = agora + INTERVALO_VIRADA
+        try:
+            atual = tuple(sorted(instalacao.virada_efetiva(
+                instalacao.ler_env()).items()))
+        except Exception as exc:
+            log.warning("virada: %s", exc)
+            return
+        anterior, self._virada = self._virada, atual
+        if anterior is None or anterior == atual:
+            return
+        log.warning("passagem para produção em vigor (%s); reiniciando os "
+                    "processos", dict(atual).get("WASHFISCAL_EMIT_SINCE"))
+        for f in self.filhos:
+            if f.proc is not None and f.proc.poll() is None:
+                self._encerrar(f)
+            f.proc = None
+            f.espera = BACKOFF_INICIAL
+            f.proximo_inicio = 0.0
+
+    def conferir_tunel(self) -> None:
+        """Record the tunnel's address once cloudflared prints it, and clear
+        it when the tunnel is down."""
+        f = next((f for f in self.filhos if f.nome == "cloudflared"), None)
+        if f is None:
+            return
+        vivo = f.proc is not None and f.proc.poll() is None
+        url = url_no_log() if vivo else None
+        if url != self._url_tunel:
+            self._url_tunel = url
+            try:
+                gravar_tunel(url)
+            except OSError as exc:
+                log.warning("túnel do Muse: %s", exc)
+            log.info("túnel do Muse: %s", url or "desligado")
+
+    def _ativo(self, f: Filho, pedido: list) -> bool:
+        if f.sob_demanda:
+            if not pedido:
+                pedido.append(bool(self.pedido()))
+            return pedido[0]
+        if f.condicao is not None:
+            try:
+                return bool(f.condicao())
+            except Exception as exc:
+                log.warning("[%s] %s", f.nome, exc)
+                return False
+        return True
+
     def passo(self) -> None:
         """One pass: (re)start whatever is down and due."""
         agora = self.relogio()
+        self.conferir_virada(agora)
         env = None
-        pedido = None
+        pedido: list = []
         for f in self.filhos:
-            if f.sob_demanda:
-                pedido = self.pedido() if pedido is None else pedido
-                if not pedido:
+            if f.sob_demanda or f.condicao is not None:
+                if not self._ativo(f, pedido):
                     if f.proc is not None and f.proc.poll() is None:
-                        log.info("[%s] ninguém olhando há %.0f min; parado",
-                                 f.nome, PAINEL_OCIOSO_APOS / 60)
+                        log.info("[%s] não é mais pedido; parado", f.nome)
                         self._encerrar(f)
                     f.proc = None
                     f.espera = BACKOFF_INICIAL
@@ -201,6 +313,10 @@ class Supervisor:
             f.avisado_sem_certificado = False
             tmp = pasta_tmp(f.nome)
             tmp.mkdir(parents=True, exist_ok=True)
+            if f.nome == "cloudflared":
+                # A fresh log, so the address read back is this run's.
+                locais.arquivo_log_tunel().parent.mkdir(parents=True, exist_ok=True)
+                locais.arquivo_log_tunel().write_text("", encoding="utf-8")
             f.proc = self.popen(f.argv, env={**env, "TEMP": str(tmp),
                                              "TMP": str(tmp)}, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL,
@@ -208,6 +324,7 @@ class Supervisor:
                                 **_sem_janela())
             f.iniciado_em = agora
             log.info("[%s] iniciado (pid %s)", f.nome, f.proc.pid)
+        self.conferir_tunel()
 
     def vivos(self) -> dict[str, int]:
         """The process counts `vigia` would read off /proc on the box.
@@ -217,8 +334,8 @@ class Supervisor:
         is the design, not an outage."""
         contagem = {"daemon": 0, "portal-serve": 0, "cloudflared": 0}
         for f in self.filhos:
-            if f.sob_demanda:
-                continue
+            if f.sob_demanda or f.condicao is not None:
+                continue            # the Muse being off is a choice, too
             if f.proc is not None and f.proc.poll() is None:
                 contagem[f.nome] = contagem.get(f.nome, 0) + 1
         return contagem
@@ -254,6 +371,11 @@ class Supervisor:
     def rodar(self, parar_quando: callable, intervalo: float = 5.0) -> None:
         # No child is running yet, so everything in there is a leftover.
         limpar_tmp(locais.pasta_dados() / "tmp")
+        if any(f.nome == "cloudflared" for f in self.filhos):
+            try:
+                gravar_tunel(None)  # last run's address is dead
+            except OSError:
+                pass
         while not parar_quando(intervalo):
             try:
                 self.passo()

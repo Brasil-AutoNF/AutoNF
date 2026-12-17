@@ -423,7 +423,7 @@ def _confirmacao(cfg) -> str:
     makes a homologação deployment do anything.
     """
     if auth.sem_segundo_fator(cfg.data_dir):
-        return (f'<p class="note">{html.escape(auth.SEM_FATOR_NOTA)}</p>'
+        return (f'<p class="note">{html.escape(auth.nota_sem_fator())}</p>'
                 '<div class="campo"><label for="s">senha</label>'
                 '<input id="s" name="senha" type="password" '
                 'autocomplete="current-password"></div>')
@@ -542,11 +542,9 @@ def render(cfg: Config, css: str, valores: dict[str, str],
 
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — credenciais</title>
+<title>Painel: credenciais</title>
 <style>{css}{EXTRA_CSS}</style></head><body>{interativo.tag()}<main>
 <h1>Credenciais</h1>
-<p class="note"><a href="/">← voltar para o início</a> ·
-<a href="/configuracao">configuração</a></p>
 {avisos}
 <p class="note">Estes são os acessos que este sistema usa para falar com outros
 serviços em seu nome. Uma senha já guardada nunca é mostrada de volta: deixe o

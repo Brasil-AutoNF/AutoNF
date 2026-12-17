@@ -204,7 +204,24 @@ def ambiente_processo(base: dict[str, str] | None = None) -> dict[str, str]:
     logo = locais.logo_da_empresa()
     if logo is not None:
         env["WASHFISCAL_LOGO_PATH"] = str(logo)
+    # The panel is on this computer only: the authenticator is the owner's
+    # choice there, and the AutoNF-only pages exist (engine CONTRACT §4.9c).
+    env["WASHFISCAL_PAINEL_LOCAL"] = "1"
+    env.update(virada_efetiva(env))
     return env
+
+
+def virada_efetiva(env: dict[str, str], agora=None) -> dict[str, str]:
+    """The produção switch the owner scheduled on the panel, once its
+    midnight has passed (engine `admin/virada.py`). `autonf.env` stays as the
+    wizard wrote it: the service, which may not write `config` (acl.py),
+    applies the request from `dados` instead. Only ever homologação ->
+    produção: an installation already in produção keeps its own EMIT_SINCE."""
+    if env.get("WASHFISCAL_AMBIENTE", "homologacao") == "producao":
+        return {}
+    from washfiscal.admin import virada
+    return virada.efetiva(locais.pasta_dados(),
+                          env.get("WASHFISCAL_CNPJ", ""), agora) or {}
 
 
 def aplicar_no_processo() -> None:

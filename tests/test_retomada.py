@@ -79,6 +79,22 @@ def test_a_night_off_opens_a_retomada(conn, tmp_path):
     assert retomada.registrar_inicio(conn, cfg, AGORA) is not None
 
 
+def test_the_log_says_the_stop_in_local_time(conn, tmp_path, caplog):
+    """The daemon log is in local time; the stored values stay UTC. The PC
+    went off at 21:42 local and the log said 00:42 (operator, 2026-12-08)."""
+    cfg = cfg_(tmp_path)
+    agora = datetime(2026, 12, 8, 11, 34, 0, tzinfo=timezone.utc)  # 08:34 local
+    retomada.bater(conn, datetime(2026, 12, 8, 0, 42, 0, tzinfo=timezone.utc))
+    with caplog.at_level("WARNING", logger=retomada.log.name):
+        retomada.registrar_inicio(conn, cfg, agora)
+    linha = caplog.records[-1].getMessage()
+    assert "parado desde 2026-12-07 21:42:00" in linha
+    assert "anteriores a 2026-12-08 08:34:00" in linha
+    assert tuple(conn.execute("SELECT parada_desde, retomada_em FROM retomadas"
+                              ).fetchone()) == ("2026-12-08 00:42:00",
+                                               "2026-12-08 11:34:00")
+
+
 def test_a_first_start_on_an_empty_database_holds_nothing(conn, tmp_path):
     assert retomada.registrar_inicio(conn, cfg_(tmp_path), AGORA) is None
 

@@ -228,6 +228,16 @@ def main() -> int:
     p_view.add_argument("--sem-login", action="store_true",
                         help="serve with NO authentication at all (loopback "
                              "only; for reading it over ssh -L)")
+    p_mcp = sub.add_parser(
+        "mcp-serve",
+        help="owner audit over MCP for an AI chat: read-only, masked, behind "
+             "a bearer token (see mcp-token)")
+    p_mcp.add_argument("--host", default="127.0.0.1")
+    p_mcp.add_argument("--port", type=int, default=8394)
+    sub.add_parser(
+        "mcp-token",
+        help="mint the MCP bearer token; prints the token and the .env line, "
+             "never writes them")
     p_senha = sub.add_parser(
         "admin-senha",
         help="mint the operator login (password + 2FA) for the admin surface; "
@@ -336,12 +346,23 @@ def main() -> int:
     # operator may well be setting this up on a machine that has none.
     if args.command == "admin-senha":
         return _admin_senha(args)
+    if args.command == "mcp-token":
+        from .admin import mcp
+        token, linha = mcp.novo_token()
+        print("# Token para o cliente MCP (cabeçalho Authorization: Bearer). "
+              "Aparece só agora:")
+        print(token)
+        print("\n# --- cole esta linha no .env (e reinicie o add-on) ---")
+        print(linha)
+        print("# Trocar o token = rodar de novo e substituir a linha; o antigo "
+              "para de valer no reinício.")
+        return 0
 
     cfg = Config.from_env()
     # Before logs.configure, deliberately: the monitor runs this every five
     # minutes, and every one-shot command shares the `cli` stream. Filing 288
     # probes a day there would rotate the record of what an operator actually
-    # ran out of the 16 MB budget within days (§7). It prints, it never logs.
+    # ran out of the log budget within days (§7). It prints, it never logs.
     if args.command == "vigia":
         from .vigia import sonda
         return sonda.main(cfg, args.desde)
@@ -440,6 +461,12 @@ def main() -> int:
         return 0
     if args.command == "audit-serve":
         return _serve_audit(cfg, args)
+    if args.command == "mcp-serve":
+        # Read-only like audit-serve (it opens the database mode=ro and holds
+        # no Runner), so it needs no role guard (§4.1, §4.9b).
+        from .admin import mcp
+        mcp.serve(cfg, args.host, args.port)
+        return 0
     if args.command == "saldo":
         from .core import saldo as saldo_mod
         conn = db.connect(cfg.data_dir / "washfiscal.db", cfg.ambiente)

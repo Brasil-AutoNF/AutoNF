@@ -70,6 +70,12 @@ fi
 # .env should offer enrolment on loopback rather than serve nothing at all.
 supervise audit python -m washfiscal audit-serve --host 127.0.0.1 --port 8393 &
 
+# Owner audit over MCP (§4.9b): read-only, masked, bearer token. Started
+# unconditionally for audit-serve's reason: without WASHFISCAL_MCP_TOKEN_SHA256
+# it answers 503 to everything, and it is only public once a tunnel route
+# points a hostname at 127.0.0.1:8394.
+supervise mcp python -m washfiscal mcp-serve --host 127.0.0.1 --port 8394 &
+
 CLOUDFLARED_TOKEN="$(envval WASHFISCAL_CLOUDFLARED_TOKEN)"
 if [ -n "$CLOUDFLARED_TOKEN" ]; then
     # --protocol http2: the laundromat's network drops outbound UDP/7844, so

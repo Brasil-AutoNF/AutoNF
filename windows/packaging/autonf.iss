@@ -1,4 +1,4 @@
-; Inno Setup script for AutoNF (spec §4).
+﻿; Inno Setup script for AutoNF (spec §4).
 ;
 ; What it does: copies the PyInstaller folder to Program Files, adds the menu
 ; and the tray at logon, and runs the setup wizard. It does NOT create the
@@ -57,8 +57,11 @@ Name: "{commonstartup}\AutoNF"; Filename: "{app}\autonf-janela.exe"; Parameters:
 [Run]
 ; The wizard, in its own window, elevated like the installer. Skipped in a
 ; silent install (CI), which configures the installation itself, and on an
-; upgrade, which has nothing to configure.
-Filename: "{app}\autonf-configurar.exe"; Parameters: "configurar"; Description: "Configurar o AutoNF agora"; Flags: postinstall waituntilterminated; Check: (not WizardSilent) and (not ServicoExiste)
+; upgrade, which has nothing to configure. `runascurrentuser` is required: a
+; postinstall entry otherwise runs as the original, unelevated user, and
+; Windows refuses a requireAdministrator exe from there with error 740 (0.1.6
+; test on the owner's PC).
+Filename: "{app}\autonf-configurar.exe"; Parameters: "configurar"; Description: "Configurar o AutoNF agora"; Flags: postinstall runascurrentuser waituntilterminated; Check: (not WizardSilent) and (not ServicoExiste)
 ; An upgrade re-registers a service the wizard created earlier: it points
 ; the service at autonf-servico.exe (0.1.3), re-applies the folder ACLs
 ; (0.1.3 added `pedidos`), and starts it.
@@ -94,4 +97,40 @@ begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM autonf-janela.exe', '',
        SW_HIDE, ewWaitUntilTerminated, Codigo);
   Result := '';
+end;
+
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Pasta, Par: String;
+begin
+  { 0.1.6 test: the data folder used to stay behind with no word, holding the
+    A1 copy, the VendPago credentials, the panel password and the database.
+    Now a normal uninstall asks, with "keep" (Não) as the default button; a
+    silent one never deletes (SuppressibleMsgBox answers IDNO there too, and
+    the CI smoke test checks the folder survives /VERYSILENT). Keeping is the
+    default because in produção the database is the nota sequence: losing it
+    and installing again declares notas twice. It runs after [UninstallRun],
+    so the service is already gone and holds no file open. }
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  Pasta := ExpandConstant('{commonappdata}\AutoNF');
+  if UninstallSilent() or (not DirExists(Pasta)) then
+    Exit;
+  { No line may start with "#": ISPP reads it as a directive. }
+  Par := #13#10 + #13#10;
+  if SuppressibleMsgBox(
+       'Apagar também os dados do AutoNF?' + Par +
+       'A pasta ' + Pasta + ' guarda a cópia do certificado digital A1, ' +
+       'o login da VendPago, a senha do painel e o banco de notas.' + Par +
+       'Se o AutoNF estava em produção, não apague: o banco é a sequência ' +
+       'das notas, e sem ele uma nova instalação pode declarar notas duas ' +
+       'vezes.' + Par +
+       'Sim: apaga a pasta. Não: mantém a pasta (recomendado se for ' +
+       'instalar de novo).',
+       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) <> IDYES then
+    Exit;
+  if not DelTree(Pasta, True, True, True) then
+    MsgBox('Não foi possível apagar tudo em ' + Pasta + '. Apague a pasta ' +
+           'manualmente, como administrador.', mbError, MB_OK);
 end;

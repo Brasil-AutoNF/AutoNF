@@ -15,6 +15,8 @@ The rules it may not break (§4.7, §4.9):
 """
 from __future__ import annotations
 
+from . import formato
+
 import html
 from datetime import datetime
 
@@ -171,7 +173,7 @@ def tarefas(d: dict, cert_aviso: int, cert_alarme: int,
     if ali and ali.get("stale"):
         out.append(_tarefa(
             "Confirme a alíquota do Simples",
-            f"A alíquota de {html.escape(str(ali['valor']))}% não é revisada "
+            f"A alíquota de {html.escape(formato.percentual(ali['valor']))} não é revisada "
             "há mais de 90 dias. Confira com o contador.", "/aliquota",
             "Revisar alíquota"))
 
@@ -187,7 +189,8 @@ def tarefas(d: dict, cert_aviso: int, cert_alarme: int,
                      if not p["itens"][k]["ok"])
         if faltam:
             out.append(_tarefa(
-                f"A configuração tem {faltam} item(ns) pendente(s)",
+                "A configuração tem "
+                + formato.plural(faltam, "item pendente", "itens pendentes"),
                 "Termine a instalação para o sistema funcionar sozinho.",
                 "/comecar", "Ver o que falta"))
     return out
@@ -264,7 +267,7 @@ def render(d: dict, css_base: str, cert_aviso: int, cert_alarme: int,
         partes.append(f'certificado válido por {d["cert_days"]} dias')
     ali = d.get("aliquota")
     if ali:
-        partes.append(f'alíquota {html.escape(str(ali["valor"]))}%')
+        partes.append(f'alíquota {html.escape(formato.percentual(ali["valor"]))}')
     age = d.get("ingest_age")
     if age is not None:
         partes.append("última leitura de vendas há "
@@ -278,7 +281,7 @@ def render(d: dict, css_base: str, cert_aviso: int, cert_alarme: int,
     data = (f"{_DIAS[agora.weekday()]}, {agora.day} de "
             f"{_MESES[agora.month - 1]}")
     corpo = f"""<h1 class="ola">{_saudacao(agora)}</h1>
-<p class="sub">{data} · CNPJ {html.escape(d.get("cnpj", ""))}</p>
+<p class="sub">{data} · CNPJ {html.escape(formato.documento(d.get("cnpj", "")))}</p>
 {estado}
 <h2 class="sec">Precisa de você</h2>
 {precisa}

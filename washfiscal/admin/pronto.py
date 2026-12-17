@@ -160,6 +160,12 @@ def _login(cfg: Config) -> dict:
         return _item(False, "nenhum login configurado — defina ao menos uma "
                             "senha para abrir o painel")
     if not creds.dois_fatores:
+        if auth.painel_local():
+            # AutoNF Windows: the authenticator is the tenant's choice, and a
+            # panel only this PC reaches is not one password from the internet.
+            return _item(True, f"{creds.user}, apenas senha (painel só neste "
+                               "computador). O aplicativo autenticador é "
+                               "opcional: ligue em Configuração › Acesso")
         if auth.exige_segundo_fator(cfg.ambiente):
             return _item(False, f"{creds.user}, apenas senha. Em produção "
                                 "esta página não abre sem o aplicativo "
@@ -363,8 +369,8 @@ def _ingest(conn: sqlite3.Connection | None) -> dict:
     except sqlite3.Error:
         return _item(False, "não foi possível ler o estado da coleta")
     if idade is None:
-        return _item(False, "nenhuma coleta registrada ainda — o daemon não "
-                            "chegou a ler os portais")
+        return _item(False, "nenhuma leitura registrada ainda — o sistema "
+                            "ainda não leu as vendas")
     if idade > STALE_INGEST_SECONDS:
         return _item(False, f"última coleta há {_idade(idade)} — a ingestão "
                             "parou")

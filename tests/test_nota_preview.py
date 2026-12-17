@@ -110,7 +110,8 @@ def test_the_configured_aliquota_reaches_the_preview(cfg):
     service untaxed. If an operator has it wrong, this page is where they see
     it — so it must show theirs, never a default."""
     body = page(replace(cfg, aliquota_sn="4.50"))
-    assert "4.50%" in body
+    assert "4,50%" in body                     # as a person reads it
+    assert "&lt;pTotTribSN&gt;4.50&lt;/pTotTribSN&gt;" in body   # as SEFIN gets it
     assert "6.00" not in body
 
 

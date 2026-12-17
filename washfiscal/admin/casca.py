@@ -26,8 +26,10 @@ tenant). The menu is a map of pages the visitor cannot open yet.
 from __future__ import annotations
 
 import html
+import re
 
 from ..config import Branding, Config
+from . import auth
 
 # (label, href, the paths that belong to the section, sub-pages shown when
 # the section is open). The first path of a section is where its menu entry
@@ -45,13 +47,18 @@ SECOES: tuple[tuple[str, str, tuple[str, ...], tuple[tuple[str, str], ...]], ...
     ("Extrato", "/extrato", ("/extrato",), ()),
     ("Configuração", "/configuracao",
      ("/configuracao", "/credenciais", "/certificado", "/aliquota",
-      "/emissao", "/comecar", "/termo"),
+      "/emissao", "/comecar", "/termo", "/acesso", "/producao", "/muse"),
      (("Empresa e notas", "/configuracao"), ("Credenciais", "/credenciais"),
       ("Certificado digital", "/certificado"), ("Alíquota", "/aliquota"),
       ("Como as notas saem", "/emissao"), ("Primeiros passos", "/comecar"),
-      ("Termo", "/termo"))),
+      ("Termo", "/termo"), ("Acesso", "/acesso"),
+      ("Passar para produção", "/producao"),
+      ("Conectar ao Muse", "/muse"))),
     ("Ajuda", "/ajuda", ("/ajuda",), ()),
 )
+
+
+SO_LOCAIS = ("/acesso", "/producao", "/muse")
 
 
 def secao_de(path: str) -> str | None:
@@ -107,6 +114,32 @@ nav.menu form{margin-top:1.4rem;border-top:1px solid var(--linha);
 padding-top:.8rem}
 nav.menu form button{width:100%;text-align:left;background:none;border:0;
 color:var(--texto);padding:0 .8rem;cursor:pointer;font-weight:500}
+/* The older pages, inside the frame (plano-0.1.5 §2.2 F). Presentation only:
+   what each page says and posts is unchanged. Scoped to body.casca, so the
+   login and /inscrever keep their own centred card. */
+body.casca main h1{font-size:1.6rem;margin:0 0 .4rem;line-height:1.25}
+body.casca main h2{font-size:1.15rem;font-weight:700;color:var(--texto);
+text-transform:none;letter-spacing:0;margin:2.2rem 0 .7rem}
+body.casca .note{font-size:.95rem}
+body.casca .dica{font-size:.88rem}
+body.casca footer{font-size:.9rem}
+body.casca .card,body.casca .money,body.casca ul.check li,body.casca .aviso{
+border-radius:.75rem}
+body.casca .card .k{font-size:.85rem;text-transform:none;letter-spacing:0}
+body.casca table.grid{font-size:.95rem}
+body.casca table.grid th{font-size:.85rem}
+body.casca .erro,body.casca .okbox{font-size:.95rem;border-radius:.6rem;
+padding:.8rem 1rem}
+body.casca form.login,body.casca form.login.largo{max-width:40rem;
+margin:1rem 0 2rem;border-radius:.75rem;padding:1.4rem 1.6rem}
+body.casca form.login label{font-size:.9rem;text-transform:none;
+letter-spacing:0;color:var(--texto);font-weight:600}
+body.casca form.login input,body.casca form.login select,
+body.casca form.login textarea{border-radius:.5rem;padding:.6rem .8rem}
+body.casca form.login button,body.casca button.pri{background:var(--link);
+color:#fff;border-radius:.6rem;font-weight:600;min-height:2.75rem}
+body.casca .range a{min-height:2.75rem;display:inline-flex;align-items:center;
+border-radius:.6rem;padding:0 1rem}
 @media (max-width:48rem){
 body.casca{display:block}
 nav.menu{border-right:0;border-bottom:1px solid var(--linha);padding:.6rem;
@@ -134,9 +167,12 @@ def menu(path: str, nome: str, pendentes: int = 0, sair: bool = True) -> str:
         on = ' class="on" aria-current="page"' if rotulo == ativa else ""
         itens.append(f'<a{on} href="{href}">{rotulo}{cont}</a>')
         if rotulo == ativa and sub:
+            # The AutoNF-only pages are not links anywhere else: on the box
+            # and the VPS they do not exist (`auth.painel_local`).
+            local = auth.painel_local()
             links = "".join(
                 f'<a{_ON if h == path else ""} href="{h}">{r}</a>'
-                for r, h in sub)
+                for r, h in sub if local or h not in SO_LOCAIS)
             itens.append(f'<div class="sub">{links}</div>')
     return (f'<nav class="menu" aria-label="Menu">'
             f'<div class="marca">{html.escape(nome)}<span>Painel</span></div>'
@@ -144,6 +180,10 @@ def menu(path: str, nome: str, pendentes: int = 0, sair: bool = True) -> str:
             + ('<form method="post" action="/sair"><button type="submit">'
                'Sair</button></form>' if sair else "")
             + "</nav>")
+
+
+_AMB_REPETIDO = re.compile(
+    r'<div class="amb (?:producao|homologacao)">.*?</div>\n?', re.S)
 
 
 def faixa(ambiente: str) -> str:
@@ -165,6 +205,11 @@ def vestir(pagina: str, cfg: Config, path: str | None,
     if path is None:
         return pagina
     topo = faixa(cfg.ambiente)
+    # The page's own ambiente box only repeats the strip once the strip is
+    # there. It stays in the page itself (rendered alone, every page still
+    # says its ambiente: test_audit_view, test_nota_preview); a box marked
+    # `manter` says more than the strip and is kept.
+    pagina = _AMB_REPETIDO.sub("", pagina)
     if "<main>" in pagina:
         pagina = pagina.replace("<body>", '<body class="casca">', 1)
         topo += menu(path, marca.nome, pendentes, sair)

@@ -86,10 +86,11 @@ def test_a_month_that_is_not_a_month_is_refused(ruim):
 # --- the declared half -------------------------------------------------------
 
 def test_declared_lists_the_month_and_only_the_month(conn):
-    nota(conn, 1, 1790, created="2026-07-01 00:30:00")
-    nota(conn, 2, 2000, created="2026-07-31 23:59:00")
-    nota(conn, 3, 500, created="2026-06-30 23:59:00")
-    nota(conn, 4, 700, created="2026-08-01 00:01:00")
+    # `created_at` is UTC; the month is local (UTC-3), so its edges are 03:00.
+    nota(conn, 1, 1790, created="2026-07-01 03:00:00")   # 01/07 00:00 local
+    nota(conn, 2, 2000, created="2026-08-01 02:59:00")   # 31/07 23:59 local
+    nota(conn, 3, 500, created="2026-07-01 02:59:00")    # 30/06 23:59 local
+    nota(conn, 4, 700, created="2026-08-01 03:01:00")    # 01/08 00:01 local
     d = ext(conn)
     assert [r["n_dps"] for r in d["declaradas"]] == [1, 2]
     assert d["totais"]["autorizadas"] == 3790
@@ -289,7 +290,7 @@ def test_csv_money_carries_no_thousands_separator(conn, tmp_path):
     valor = [r for r in linhas if r and r[0] == "Líquido declarado"][0][2]
     assert valor == "12345,67"
     # ...while the page, read by a person, keeps the separator.
-    assert "12 345,67" in extrato.render(cfg, "", d, [])
+    assert "12.345,67" in extrato.render(cfg, "", d, [])
 
 
 def test_a_homologacao_export_says_it_declares_nothing(conn, tmp_path):

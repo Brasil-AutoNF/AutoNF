@@ -127,10 +127,11 @@ def test_usage_reports_the_ceiling_status_promises(cfg, clean_root, monkeypatch)
     assert usage["enabled"] is True
     assert usage["files"] == 1
     assert usage["bytes"] > 0
-    # 4 files per stream x 1 MB x 4 streams — the number quoted in CONTRACT §7.
-    # It dropped to 3 streams when the webhook receiver was removed (§4.6) and
-    # went back to 4 when the panel's security log stopped sharing `cli`.
-    assert usage["max_bytes"] == 16_000_000
+    # 4 files per stream x 1 MB x 5 streams — the number quoted in CONTRACT §7.
+    # It dropped to 3 streams when the webhook receiver was removed (§4.6),
+    # went back to 4 when the panel's security log stopped sharing `cli`, and
+    # to 5 when the MCP server got its own (§4.9b).
+    assert usage["max_bytes"] == 20_000_000
     assert 0 <= usage["pct_of_max"] < 1
 
 

@@ -32,6 +32,8 @@ five conditions that keep it from becoming a probing page.
 """
 from __future__ import annotations
 
+from . import formato
+
 import html
 import logging
 import sqlite3
@@ -41,9 +43,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import (aliquota, auth, casca, certificado, conexao, configuracao,
-               credenciais, conferencia, extrato, importar, inicio, inscricao,
-               interativo, nota_preview, pronto, retidas, solicitar, termo)
+from . import (acesso, aliquota, auth, casca, certificado, conexao,
+               configuracao, credenciais, conferencia, extrato, importar,
+               inicio, inscricao, interativo, muse, nota_preview, pronto,
+               retidas, solicitar, termo, virada)
 from .. import explicacoes, perfil
 from ..config import Config, aliquota_estado
 from ..core import db, ledger, retomada, solicitacoes
@@ -62,7 +65,7 @@ CERT_WARN_DAYS, CERT_ALARM_DAYS = 30, 7
 # deliberately plain — no CSS, no `collect` — because everything fancier on
 # this page needs the connection that just failed.
 _SEM_BANCO = """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
-<title>WashFiscal — sem banco de dados</title></head><body>
+<title>Painel: sem banco de dados</title></head><body>
 <h1>O banco de dados ainda não existe</h1>
 <p>O sistema ainda não leu nenhuma venda, então não há nada para mostrar
 aqui. A primeira leitura acontece poucos minutos depois de o sistema ligar.</p>
@@ -77,7 +80,7 @@ def inicio_fonte() -> bytes:
 
 
 def brl(cents: int) -> str:
-    return f"{cents / 100:,.2f}".replace(",", " ").replace(".", ",")
+    return f"{cents / 100:,.2f}".replace(",", "#").replace(".", ",").replace("#", ".")
 
 
 # --- data ------------------------------------------------------------------
@@ -147,23 +150,7 @@ def collect(conn: sqlite3.Connection, cfg: Config, days: int) -> dict:
 
     pend: list[dict] = []
     for r in rows:
-        d = r["day"]
-        for kind, sql in (
-            ("lavagem",
-             "SELECT t.dedup_key AS k, t.amount_cents AS c, i.status AS s "
-             "FROM transactions t LEFT JOIN invoices i ON i.id = t.invoice_id "
-             "WHERE t.day = ? AND t.excluded = 0 AND t.adopted = 0 "
-             "AND t.payment_brand IS NOT 'Private Label' "
-             "AND (i.id IS NULL OR i.status != 'emitted')"),
-            ("recarga",
-             "SELECT e.dedup_key AS k, e.amount_cents AS c, i.status AS s "
-             "FROM recharge_events e LEFT JOIN invoices i ON i.id = e.invoice_id "
-             "WHERE e.day = ? AND e.excluded = 0 "
-             "AND (i.id IS NULL OR i.status != 'emitted')"),
-        ):
-            for row in conn.execute(sql, (d,)):
-                pend.append({"day": d, "kind": kind, "key": row["k"],
-                             "cents": row["c"], "status": row["s"] or "sem nota"})
+        pend.extend(ledger.pendencias_dia(conn, r["day"]))
 
     # Both signals are the *age* of a runtime_state row, so they are read with
     # `state_age_seconds` — which subtracts inside SQLite, on `updated_at`.
@@ -360,7 +347,7 @@ def _health_cards(d: dict) -> str:
     if ali:
         out.append(_card(
             "alíquota",
-            f'<a href="/aliquota">{ali["valor"]}%</a>',
+            f'<a href="/aliquota">{formato.percentual(ali["valor"])}</a>',
             "warn" if ali["stale"] else "good"))
 
     age = d["ingest_age"]
@@ -405,15 +392,18 @@ def _day_table(d: dict) -> str:
         pre = ' <span class="pill no">pré-corte</span>' if (
             d["emit_since"] and r["day"] < d["emit_since"]) else ""
         body.append(
-            f'<tr><td>{r["day"]}{pre}</td>'
+            f'<tr><td>{formato.data(r["day"])}{pre}</td>'
             f'<td class="n">{w["n"]}</td><td class="n">R$ {brl(w["cents"])}</td>'
             f'<td class="n">{w["ok"]}</td><td class="n">{wp or ""}</td>'
             f'<td class="n">{rc["n"]}</td><td class="n">R$ {brl(rc["cents"])}</td>'
             f'<td class="n">{rc["ok"]}</td><td class="n">{rp or ""}</td>'
             '</tr>')
-    return ('<div class="scroll"><table class="grid"><tr><th>dia</th>'
-            '<th>lav.</th><th>vendido</th><th>nota</th><th>pend</th>'
-            '<th>rec.</th><th>vendido</th><th>nota</th><th>pend</th>'
+    return ('<div class="scroll"><table class="grid">'
+            '<tr><th></th><th colspan="4">Lavagens e secagens</th>'
+            '<th colspan="4">Recargas de crédito</th></tr>'
+            '<tr><th>Dia</th>'
+            '<th>Vendas</th><th>Valor</th><th>Com nota</th><th>Sem nota</th>'
+            '<th>Vendas</th><th>Valor</th><th>Com nota</th><th>Sem nota</th>'
             '</tr>' + "".join(body) + "</table></div>")
 
 
@@ -421,12 +411,12 @@ def _pendencias(d: dict) -> str:
     if not d["pendencias"]:
         return '<p class="note">Nenhuma. Toda venda do período tem nota emitida.</p>'
     rows = "".join(
-        f'<tr><td>{p["day"]}</td><td>{p["kind"]}</td>'
+        f'<tr><td>{formato.data(p["day"])}</td><td>{p["kind"]}</td>'
         f'<td>{html.escape(p["key"])}</td>'
         f'<td class="n">R$ {brl(p["cents"])}</td>'
         f'<td>{html.escape(p["status"])}</td></tr>' for p in d["pendencias"])
-    return ('<div class="scroll"><table class="grid"><tr><th>dia</th><th>tipo</th>'
-            '<th>origem</th><th>valor</th><th>situação</th></tr>'
+    return ('<div class="scroll"><table class="grid"><tr><th>Dia</th><th>Tipo</th>'
+            '<th>Código da venda</th><th>Valor</th><th>Situação</th></tr>'
             + rows + "</table></div>")
 
 
@@ -515,13 +505,14 @@ def campos_confirmacao(cfg: Config) -> str:
              '<input id="s" name="senha" type="password"'
              ' autocomplete="current-password">')
     if auth.sem_segundo_fator(cfg.data_dir):
-        return f'<p class="note">{html.escape(auth.SEM_FATOR_NOTA)}</p>{senha}'
+        return f'<p class="note">{html.escape(auth.nota_sem_fator())}</p>{senha}'
     return (senha + '\n<label for="c">código do aplicativo</label>\n'
             '<input id="c" name="codigo" inputmode="numeric"'
             ' autocomplete="one-time-code" maxlength="6" pattern="[0-9]*">')
 
 
-def render_login(erro: str = "", dois_fatores: bool = True) -> str:
+def render_login(erro: str = "", dois_fatores: bool = True,
+                 pedir_usuario: bool = True) -> str:
     """One error string for every failure — wrong user, wrong password, wrong
     code, replayed code, all of it. Telling the visitor *which* factor was
     right is the whole value of having two.
@@ -542,8 +533,23 @@ def render_login(erro: str = "", dois_fatores: bool = True) -> str:
     whether a secret is enrolled and never on whether a code was sent (§4.9),
     so hiding the input cannot walk past an authenticator that exists — and if
     the two ever disagreed, the check is the half that decides.
+
+    **The user field appears only where there is a user to choose**
+    (`pedir_usuario`). On a panel only this PC reaches (`auth.painel_local`,
+    AutoNF Windows) there is one login, made by the installer, and the owner
+    never picked a name for it: asking for one made them guess, while
+    Primeiros passos said "apenas senha" (0.1.6 test). The handler supplies
+    the enrolled name there instead (`do_POST`), so the check is the same.
     """
     box = f'<div class="erro">{html.escape(erro)}</div>' if erro else ""
+    if pedir_usuario:
+        usuario = """<label for="u">usuário</label>
+<input id="u" name="usuario" autocomplete="username" autofocus>
+"""
+        foco_senha = ""
+    else:
+        usuario = ""
+        foco_senha = " autofocus"
     if dois_fatores:
         fator = f"""<label for="c">código do aplicativo</label>
 <input id="c" name="codigo" inputmode="numeric" autocomplete="one-time-code"
@@ -553,14 +559,12 @@ def render_login(erro: str = "", dois_fatores: bool = True) -> str:
         fator = ""
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — entrar</title><style>{CSS}</style></head><body>
+<title>Painel: entrar</title><style>{CSS}</style></head><body>
 <form class="login" method="post" action="/entrar">
 <h1>Auditoria fiscal</h1>
 <p class="note">Acesso restrito ao operador.</p>
-<label for="u">usuário</label>
-<input id="u" name="usuario" autocomplete="username" autofocus>
-<label for="s">senha</label>
-<input id="s" name="senha" type="password" autocomplete="current-password">
+{usuario}<label for="s">senha</label>
+<input id="s" name="senha" type="password" autocomplete="current-password"{foco_senha}>
 {fator}
 <button type="submit">Entrar</button>
 {box}
@@ -611,9 +615,8 @@ sozinha.</p>
         avisos += f'<div class="okbox">{html.escape(ok)}</div>'
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — certificado</title><style>{CSS}</style></head><body><main>
+<title>Painel: certificado</title><style>{CSS}</style></head><body><main>
 <h1>Certificado A1</h1>
-<p class="note"><a href="/">← voltar para o início</a></p>
 {avisos}
 <h2>Instalado</h2>
 {estado}
@@ -642,7 +645,7 @@ def render_aliquota(cfg: Config, d: dict, erro: str = "",
     else:
         idade = f"confirmada há {dias} dia{'s' if dias != 1 else ''}"
     cards = ('<div class="cards">'
-             + _card("alíquota declarada", f'{d["valor"]}%',
+             + _card("alíquota declarada", formato.percentual(d["valor"]),
                      "warn" if stale else "good")
              + _card("origem", "confirmada aqui" if d["fonte"] == "marcador"
                      else "veio da instalação")
@@ -667,10 +670,9 @@ apenas declarando um número errado.</p>
         avisos += f'<div class="okbox">{html.escape(ok)}</div>'
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — alíquota</title><style>{CSS}</style></head><body><main>
+<title>Painel: alíquota</title><style>{CSS}</style></head><body><main>
 <h1>Alíquota declarada</h1>
-<p class="note"><a href="/">← voltar para o início</a> ·
-<a href="/emissao">ver uma nota de exemplo</a></p>
+<p class="note"><a href="/emissao">ver uma nota de exemplo</a></p>
 {avisos}
 {aviso}
 <h2>Atual</h2>
@@ -833,9 +835,8 @@ def render_comecar(d: dict) -> str:
                 'falta é entrar em operação — veja a segunda lista.</div>')
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — começar</title><style>{CSS}</style></head><body><main>
+<title>Painel: começar</title><style>{CSS}</style></head><body><main>
 <h1>Começar</h1>
-<p class="note"><a href="/">← voltar para o início</a></p>
 {topo}
 <h2>Configuração</h2>
 {_check_lista(p["itens"], pronto.ITENS_CONFIGURACAO, defeito=True,
@@ -907,9 +908,9 @@ def render(d: dict, logged_in: bool = False) -> str:
             'você fica sem esta tela.</p></div>')
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WashFiscal — auditoria</title><style>{CSS}</style></head><body><main>
+<title>Painel: auditoria</title><style>{CSS}</style></head><body><main>
 <h1>Detalhes técnicos</h1>
-<p class="note">CNPJ {html.escape(d['cnpj'])} · gerado agora, direto do banco</p>
+<p class="note">CNPJ {html.escape(formato.documento(d['cnpj']))} · gerado agora, direto do banco</p>
 {banner}
 {sem_2fa}
 {incompleto}
@@ -938,6 +939,11 @@ MAX_LOGIN_BODY = 4096   # a login form is ~100 bytes; anything larger is not one
 # refused out loud (see `_do_configuracao`) instead of arriving as fifteen
 # blank fields and being reported as fifteen validation errors.
 MAX_CONFIG_BODY = 16384
+# Pages only an AutoNF Windows panel serves (`auth.painel_local`).
+PAGINAS_LOCAIS = ("/acesso", "/producao", "/muse")
+POSTS_LOCAIS = ("/acesso/ligar", "/acesso/desligar", "/producao/agendar",
+                "/producao/cancelar", "/muse/ligar", "/muse/desligar",
+                "/muse/nova-senha", "/muse/testar")
 MAX_UPLOAD_BODY = certificado.MAX_PFX_BYTES + 8192   # the .pfx plus form overhead
 
 
@@ -1051,7 +1057,8 @@ class _Handler(BaseHTTPRequestHandler):
                     self._redirect("/")
                 else:
                     self._respond(200, render_login(
-                        dois_fatores=self.creds.dois_fatores).encode(),
+                        dois_fatores=self.creds.dois_fatores,
+                        pedir_usuario=not auth.painel_local()).encode(),
                         "text/html; charset=utf-8")
                 return
             if not user:
@@ -1108,6 +1115,10 @@ class _Handler(BaseHTTPRequestHandler):
             if url.path == "/cancelar":
                 self._respond(200,
                               solicitar.render_cancelar(self.cfg).encode(),
+                              "text/html; charset=utf-8")
+                return
+            if url.path in PAGINAS_LOCAIS and auth.painel_local():
+                self._respond(200, self._pagina_local(url.path).encode(),
                               "text/html; charset=utf-8")
                 return
             if url.path in ("/extrato", "/extrato.csv"):
@@ -1300,6 +1311,8 @@ class _Handler(BaseHTTPRequestHandler):
                  "/configuracao/importar",
                  "/credenciais", "/credenciais/testar",
                  "/identificar", "/cancelar", "/termo", "/retidas")
+        if auth.painel_local():
+            known += POSTS_LOCAIS
         if not self.creds.configured or path not in known:
             self._respond(404, b"nao encontrado", "text/plain; charset=utf-8")
             return
@@ -1354,6 +1367,12 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._do_retidas()
             return
+        if path in POSTS_LOCAIS:
+            if not self._user():
+                self._redirect("/entrar")
+                return
+            self._do_local(path)
+            return
         form = self._read_form()
         if path == "/sair":
             self.sessions.end(self._token)
@@ -1365,7 +1384,8 @@ class _Handler(BaseHTTPRequestHandler):
             log.warning("Login attempts from %s refused: throttle ceiling", who)
             self._respond(429, render_login(
                 "Tentativas demais. Aguarde alguns minutos.",
-                dois_fatores=self.creds.dois_fatores).encode(),
+                dois_fatores=self.creds.dois_fatores,
+                pedir_usuario=not auth.painel_local()).encode(),
                 "text/html; charset=utf-8")
             return
         # Sleep before answering, not after deciding: a delay applied only to
@@ -1373,14 +1393,20 @@ class _Handler(BaseHTTPRequestHandler):
         # code, which is exactly what `check` refuses to reveal.
         time.sleep(self.throttle.delay(who))
 
-        step = self.creds.check(form.get("usuario", ""), form.get("senha", ""),
+        # A panel only this PC reaches has one login and never asks for its
+        # name (`render_login`); the check still runs on every factor.
+        local = auth.painel_local()
+        usuario = self.creds.user if local else form.get("usuario", "")
+        step = self.creds.check(usuario, form.get("senha", ""),
                                 form.get("codigo", ""))
         if step is None or not self.used_codes.claim(step):
             self.throttle.fail(who)
             log.warning("Failed admin login from %s", who)
             self._respond(401, render_login(
-                "Usuário, senha ou código inválido.",
-                dois_fatores=self.creds.dois_fatores).encode(),
+                "Senha ou código inválido." if local
+                else "Usuário, senha ou código inválido.",
+                dois_fatores=self.creds.dois_fatores,
+                pedir_usuario=not local).encode(),
                 "text/html; charset=utf-8")
             return
 
@@ -1834,6 +1860,137 @@ class _Handler(BaseHTTPRequestHandler):
                                      f"{aceite.versao}, por "
                                      f"{aceite.aceito_por}."),
                       "text/html; charset=utf-8")
+
+    # --- AutoNF Windows only (`auth.painel_local`) ---------------------------
+
+    def _conn_ro(self):
+        try:
+            return sqlite3.connect(
+                f"file:{self.cfg.data_dir / 'washfiscal.db'}?mode=ro", uri=True)
+        except sqlite3.Error:
+            return None
+
+    def _pagina_local(self, path: str, erro: str = "", ok: str = "",
+                      novo_segredo: str = "") -> str:
+        confirmacao = campos_confirmacao(self.cfg)
+        if path.startswith("/acesso"):
+            return acesso.render(CSS, self.cfg, self.creds, confirmacao,
+                                 novo_segredo=novo_segredo or auth.new_totp_secret(),
+                                 erro=erro, ok=ok)
+        if path.startswith("/producao"):
+            conn = self._conn_ro()
+            try:
+                faltas = virada.pendencias(self.cfg, conn)
+            finally:
+                if conn is not None:
+                    conn.close()
+            return virada.render(CSS, self.cfg, confirmacao, faltas=faltas,
+                                 erro=erro, ok=ok)
+        return muse.render(CSS, self.cfg, confirmacao, erro=erro, ok=ok)
+
+    def _do_local(self, path: str) -> None:
+        """`/acesso`, `/producao` and `/muse` forms: the password (and the
+        code, when one is enrolled) on every act, the same rules as every
+        other confirmation on the panel (§4.9)."""
+        who = self._who()
+        form = self._read_form()
+        html_ = "text/html; charset=utf-8"
+        pagina = self._pagina_local
+        if path == "/muse/testar":
+            # A read of our own public address, nothing written: no password,
+            # but the connection test's per-service cooldown (`conexao`).
+            try:
+                self.testes.checar("muse")
+            except conexao.Espere as exc:
+                self._respond(429, pagina(path, str(exc)).encode(), html_)
+                return
+            certo, texto = muse.testar(self.cfg)
+            self._respond(200, (pagina(path, ok=texto) if certo
+                                else pagina(path, texto)).encode(), html_)
+            return
+        time.sleep(self.throttle.delay(who))
+        ligar_fator = path == "/acesso/ligar"
+        if ligar_fator:
+            if self.creds.dois_fatores:
+                self._respond(400, pagina(path, "O autenticador já está ligado.").encode(), html_)
+                return
+            step = self.creds.check(self.creds.user, form.get("senha", ""), "")
+        else:
+            step = self.creds.check(self.creds.user, form.get("senha", ""),
+                                    form.get("codigo", ""))
+        if step is None:
+            self.throttle.fail(who)
+            log.warning("Refused %s for %s", path, who)
+            self._respond(401, pagina(path, "Senha ou código inválido.",
+                                      novo_segredo=form.get("segredo", "")).encode(), html_)
+            return
+        # Validation that needs no code goes before the code is spent.
+        if path == "/producao/agendar" and not form.get("aceite"):
+            self._respond(400, pagina(path, "Marque \"Li e entendi\".").encode(), html_)
+            return
+        if ligar_fator:
+            novo = form.get("segredo", "")
+            if not acesso.segredo_valido(novo) or auth.verify_totp(
+                    novo, form.get("codigo_novo", "")) is None:
+                self._respond(400, pagina(path, "O código do aplicativo não "
+                                          "confere. Veja se o relógio do celular "
+                                          "está certo e digite o código atual.",
+                                          novo_segredo=novo).encode(), html_)
+                return
+        if not self.used_codes.claim(step):
+            self._respond(401, pagina(path, "Esse código já foi usado. Espere o "
+                                      "aplicativo trocar de código (até 30 "
+                                      "segundos) e tente de novo.").encode(), html_)
+            return
+        self.throttle.clear(who)
+        quem = self.creds.user
+        try:
+            if path == "/acesso/ligar":
+                acesso.trocar_segundo_fator(self.cfg.data_dir, self.creds,
+                                            form["segredo"])
+                _Handler.creds = auth.Credentials.load(self.cfg.data_dir)
+                virada.auditar(self.cfg.data_dir, "autenticador_ligado", quem)
+                ok = "Autenticador ligado. Daqui em diante o painel pede o código."
+            elif path == "/acesso/desligar":
+                acesso.trocar_segundo_fator(self.cfg.data_dir, self.creds, None)
+                _Handler.creds = auth.Credentials.load(self.cfg.data_dir)
+                virada.auditar(self.cfg.data_dir, "autenticador_desligado", quem)
+                ok = "Autenticador desligado. A senha basta neste computador."
+            elif path == "/producao/agendar":
+                conn = self._conn_ro()
+                try:
+                    dados = virada.agendar(self.cfg, quem, conn=conn)
+                finally:
+                    if conn is not None:
+                        conn.close()
+                quando = datetime.fromisoformat(dados["agendada_para"])
+                ok = f"Produção agendada para {quando:%d/%m} 00:00."
+            elif path == "/producao/cancelar":
+                virada.cancelar(self.cfg, quem)
+                ok = "Passagem para produção cancelada. Nada mudou."
+            elif path == "/muse/ligar":
+                muse.gravar_conexao(self.cfg.data_dir, ligar=True, nova=False, quem=quem)
+                virada.auditar(self.cfg.data_dir, "muse_ligado", quem)
+                ok = "Conexão ligada. O endereço aparece em alguns segundos."
+            elif path == "/muse/desligar":
+                muse.gravar_conexao(self.cfg.data_dir, ligar=False, nova=False, quem=quem)
+                virada.auditar(self.cfg.data_dir, "muse_desligado", quem)
+                ok = "Conexão desligada."
+            elif path == "/muse/nova-senha":
+                muse.gravar_conexao(self.cfg.data_dir, ligar=True, nova=True, quem=quem)
+                virada.auditar(self.cfg.data_dir, "muse_nova_senha", quem)
+                ok = "Senha nova gerada. Conecte o Muse de novo com ela."
+            else:
+                raise AssertionError(path)
+        except (acesso.AcessoRecusado, virada.ViradaRecusada) as exc:
+            self._respond(400, pagina(path, str(exc)).encode(), html_)
+            return
+        except OSError:
+            log.exception("Could not apply %s", path)
+            self._respond(500, pagina(path, "Não foi possível gravar. Veja os "
+                                      "logs.").encode(), html_)
+            return
+        self._respond(200, pagina(path, ok=ok).encode(), html_)
 
     def _do_solicitacao(self, path: str) -> None:
         """Record an identification or a hand-made cancellation (§4.4b, §4.9).
@@ -2320,6 +2477,12 @@ def build(cfg: Config, host: str, port: int,
     a real socket rather than against a hand-wired copy of this wiring."""
     creds = auth.Credentials.load(cfg.data_dir)
     inscricao_ = None
+    if auth.painel_local() and host not in LOOPBACK:
+        # The optional authenticator (`exige_segundo_fator`) is only true of
+        # a panel nobody else can reach.
+        raise SystemExit(
+            f"{auth.PAINEL_LOCAL_ENV}=1 cannot be combined with --host {host}: "
+            "this panel may run on a password alone only on loopback.")
     if sem_login:
         if host not in LOOPBACK:
             raise SystemExit(
