@@ -10,6 +10,7 @@ exactly what the Linux suite cannot:
   config it may not write, and write its own data folder (it logs there);
 - the portal answers on loopback, and the panel only once the window asks;
 - the service runs from its own exe, `autonf-servico.exe`;
+- `cloudflared.exe` (the Muse tunnel) is installed and runs;
 - the tray file is written and fresh;
 - `autonf.exe wf daemon` refuses to start a second writer;
 - uninstalling removes the service and leaves the data folder.
@@ -83,6 +84,13 @@ r = subprocess.run([str(EXE), "versao"], capture_output=True, text=True)
 checar(r.returncode == 0 and "washfiscal" in r.stdout, f"versao: {r.stdout.strip()}")
 checar("AFFERO" in (PASTA / "LICENSE.txt").read_text(encoding="utf-8", errors="replace")
        if (PASTA / "LICENSE.txt").exists() else False, "licença AGPL instalada")
+# 0.1.7: the public 0.1.6 installer shipped without it, and the Muse tunnel
+# then waits forever at "Abrindo o túnel".
+cloudflared = PASTA / locais.EXE_CLOUDFLARED
+checar(cloudflared.exists(), "cloudflared.exe instalado (túnel do Muse)")
+if cloudflared.exists():
+    r = subprocess.run([str(cloudflared), "--version"], capture_output=True, text=True)
+    checar(r.returncode == 0, f"cloudflared --version: {(r.stdout or r.stderr).strip()[:120]}")
 r = subprocess.run([str(EXE), "wf", "daemon"], capture_output=True, text=True)
 checar(r.returncode == 2, "wf daemon recusado fora do serviço")
 

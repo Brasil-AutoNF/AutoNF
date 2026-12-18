@@ -81,9 +81,25 @@ jobs:
       - name: PyInstaller
         working-directory: windows/packaging
         run: python -m PyInstaller --noconfirm --distpath ..\dist --workpath ..\build autonf.spec
+      - name: cloudflared for the Muse tunnel (pinned by version and hash)
+        # Runs only while "Conectar ao Muse" is on. Upgrading = new version AND
+        # new hash here, from the release's published checksum.
+        shell: pwsh
+        run: |
+          $versao = "2026.12.0"
+          $sha = "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba"
+          $url = "https://github.com/cloudflare/cloudflared/releases/download/$versao/cloudflared-windows-amd64.exe"
+          $dest = "windows\dist\autonf\cloudflared.exe"
+          Invoke-WebRequest -Uri $url -OutFile $dest
+          $got = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $sha) { Write-Error "cloudflared hash $got"; exit 1 }
+          & $dest --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: The frozen program starts
         run: |
           .\windows\dist\autonf\autonf.exe versao
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\windows\dist\autonf\autonf-servico.exe versao
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Build the installer
         shell: pwsh
