@@ -85,6 +85,41 @@ procure <b>AutoNF (notas fiscais)</b> e clique em Iniciar. Se continuar,
 use <b>Diagnóstico para suporte</b> no menu Iniciar.</p></body>"""
 
 
+AVISO_DESINSTALAR = (
+    "Isto abre o desinstalador do Windows, que pede permissão de "
+    "administrador e confirma antes de remover.\n\n"
+    "O programa e o serviço saem. Os dados (certificado, senhas, notas e a "
+    "numeração) ficam em C:\\ProgramData\\AutoNF, a menos que você "
+    "escolha apagar também quando o desinstalador perguntar.\n\n"
+    "Continuar?")
+
+
+def menu_desinstalar(janela_atual, localizar=None, iniciar=None) -> list:
+    """The window's "AutoNF > Desinstalar o AutoNF…" menu (operator
+    2026-12-18: uninstall from the panel). Empty when there is no uninstaller
+    (development): removal is then never offered. `janela_atual()` returns
+    the pywebview window once it exists."""
+    from . import desinstalacao
+    localizar = localizar or desinstalacao.localizar
+    iniciar = iniciar or desinstalacao.iniciar_pelo_windows
+    if localizar() is None:
+        return []
+    from webview.menu import Menu, MenuAction
+
+    def desinstalar():
+        j = janela_atual()
+        if j is None or not j.create_confirmation_dialog(
+                "Desinstalar o AutoNF", AVISO_DESINSTALAR):
+            return
+        caminho = localizar()
+        if caminho is None:
+            return
+        iniciar(caminho)
+        j.destroy()      # our files must not be held open
+
+    return [Menu("AutoNF", [MenuAction("Desinstalar o AutoNF…", desinstalar)])]
+
+
 def abrir(pagina: str = "comecar") -> int:
     destino = url(pagina)
     pedir_painel()
@@ -103,10 +138,16 @@ def abrir(pagina: str = "comecar") -> int:
         webbrowser.open(destino)
         return 0
     pronto = painel_responde()
+    criada: list = []
+    try:
+        menu = menu_desinstalar(lambda: criada[0] if criada else None)
+    except Exception:
+        menu = []    # a menu problem must never keep the panel closed
     janela = webview.create_window(
         "AutoNF", url=destino if pronto else None,
         html=None if pronto else _ESPERA_HTML,
-        width=1100, height=800, min_size=(420, 500))
+        width=1100, height=800, min_size=(420, 500), menu=menu)
+    criada.append(janela)
 
     def carregar():
         if pronto:

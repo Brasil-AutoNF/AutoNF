@@ -40,3 +40,16 @@ def iniciar(caminho: Path, popen=subprocess.Popen) -> None:
         opcoes["creationflags"] = (subprocess.DETACHED_PROCESS
                                    | subprocess.CREATE_NEW_PROCESS_GROUP)
     popen([str(caminho)], **opcoes)
+
+
+def iniciar_pelo_windows(caminho: Path, abrir=None) -> None:
+    """Start the uninstaller from an unelevated process (the panel window).
+
+    `iniciar` uses CreateProcess, which is right from the elevated wizard but
+    fails with error 740 from a normal user's process when the uninstaller
+    asks for administrator rights. ShellExecute (`os.startfile`) shows the
+    UAC prompt instead. Working folder TEMP, for the reason in `iniciar`.
+    """
+    if abrir is None:
+        abrir = os.startfile  # type: ignore[attr-defined]  # Windows only
+    abrir(str(caminho), cwd=tempfile.gettempdir())
